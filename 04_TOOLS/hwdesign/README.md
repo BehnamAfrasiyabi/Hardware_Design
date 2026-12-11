@@ -680,6 +680,22 @@ Calls made through the link never let eda-agent synthesise keyboard or mouse inp
 is given, because that input goes to whatever window the person is working in. Set `HWD_EDA_AGENT` to
 the command that starts eda-agent when it is not on the path, for example `py -3.11 -m eda_agent`.
 
+### Guarded steps (`live_safe.py`)
+
+A design session works on the live board through `hwdesign.live_safe`, which takes nothing on trust:
+
+| Function | What it guards against |
+|---|---|
+| `guarded(link.call)` | Refuses the tools that have stopped or hung Altium or overreach (`pcb_set_text_visibility`, `app_save_all`, `app_detach`, the pad-creating library tools), with the reason and what to do instead. |
+| `save_board(call, board, backup_folder)` | A save that reports success and leaves a truncated file. Order: the board is in front, every rule has a readable descriptor, File > Save through the menu, the file gets newer, no dialog is left open, the file is read back whole against what it held before, a dated copy is kept. |
+| `rules_without_descriptor(call)` | A rule with a number in an enumerated field: such a board cannot be saved. Read after every rule edit. |
+| `run_drc(call)` | The rule check as counts by rule. |
+| `place_copper(call, plan.payload(...))`, `send_in_batches` | Long lists sent in parts; an item that matched nothing is reported. |
+| `transfer_state(call, project)` | Whether Design > Import Changes would change the board: "No Differences" or a change order, which is closed again and never executed by this function. |
+
+The offline checks stay the quick ones (`hwd netlist compare`, `hwd review board`); these are for what only
+Altium can say.
+
 ## Using the tools from an AI client
 
 Any agent that can run shell commands can use the command line above. For clients that speak MCP, start

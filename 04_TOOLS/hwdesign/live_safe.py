@@ -1,0 +1,222 @@
+"""Guarded steps on the live Altium board: every one checks its own result instead of trusting a reply.
+
+The eda-agent bridge reports success for things that did not happen (a save that left a truncated file), has tools
+that stop or hang Altium, and writes some fields wrongly. Each trap that has cost time is written down in
+``04_TOOLS/eda-agent/README.md``; this module is those notes as code, so that a session cannot forget them.
+
+Every function takes ``call(tool, arguments, timeout)``, which sends one request and returns its reply or raises
+(``hwdesign.live.AltiumLink.call``). Nothing here starts Altium or opens a document.
+
+    call = guarded(link.call)                         # refuses the tools that must not be used
+    save_board(call, board, backup_folder)            # File > Save, the file read back, a dated copy kept
+    run_drc(call)                                     # the rule check as counts by rule
+    place_copper(call, plan.payload(...))             # planned tracks and vias, in batches
+    transfer_state(call, project)                     # whether Update PCB would change anything
+"""
+
+from __future__ import annotations
+
+import datetime
+import shutil
+import time
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Optional
+
+from .cfb import CompoundFile, CompoundFileError
+
+REFUSED = {
+    "pcb_set_text_visibility": "it has hung Altium twice (one core busy until the process was killed); to keep a designator from printing move it to a mechanical layer with obj_modify",
+    "app_save_all": "it saves every modified document, also the person's unsaved work in other projects",
+    "app_detach": "it saves every modified document, also the person's unsaved work in other projects",
+    "lib_add_footprint_pads": "it stopped Altium's script engine; edit the footprint in a library file of its own, offline, and copy it back",
+    "lib_create_standard_footprint": "it stopped Altium's script engine; edit the footprint in a library file of its own, offline, and copy it back",
+}
+CORE_STREAMS = ("Board6/Data", "Rules6/Data")
+
+
+class Refused(RuntimeError):
+    pass
+
+
+def guarded(call: Callable) -> Callable:
+    """The same ``call`` that refuses the tools known to stop, hang or overreach (``REFUSED``)."""
+
+    def checked(tool: str, arguments: Optional[dict] = None, timeout: float = 120.0):
+        if tool in REFUSED:
+            raise Refused(f"{tool} is not used: {REFUSED[tool]}")
+        return call(tool, arguments or {}, timeout)
+
+    return checked
+
+
+def _same_file(first, second) -> bool:
+    return str(first).replace("/", "\\").lower() == str(second).replace("/", "\\").lower()
+
+
+def active_document(call: Callable) -> dict:
+    return call("app_get_active_document", {}, 60) or {}
+
+
+def open_dialogs(call: Callable) -> List[dict]:
+    """The dialogs Altium shows now: ``[{"title", "message"}]``. An open dialog means the last command is not finished."""
+    state = call("app_list_open_dialogs", {}, 60) or {}
+    return [{"title": dialog.get("title", ""), "message": dialog.get("message") or dialog.get("ocr_text") or ""} for dialog in state.get("dialogs", [])]
+
+
+def send_in_batches(call: Callable, tool: str, key: str, items: List[dict], size: int = 40, timeout: float = 600) -> dict:
+    """A long list sent to a bulk tool in parts: ``{"sent", "problems": [(index, what)]}``; stops at the first part that fails."""
+    problems = []
+    sent = 0
+    for start in range(0, len(items), size):
+        part = items[start : start + size]
+        try:
+            reply = call(tool, {key: part}, timeout) or {}
+        except Exception as failure:  # noqa: BLE001 - the caller decides what a failed part means
+            problems.append((start, str(failure)[:300]))
+            break
+        for offset, result in enumerate(reply.get("items") or reply.get("results") or []):
+            ok = result.get("success", result.get("placed", result.get("ok", True)))
+            if not ok or result.get("matched", 1) != 1:
+                problems.append((start + offset, str(result)[:200]))
+        sent += len(part)
+    return {"sent": sent, "problems": problems}
+
+
+# ------------------------------------------------------------------ the saved file
+
+
+def stream_sizes(path) -> Dict[str, int]:
+    document = CompoundFile(path)
+    return {name: document.size(name) for name in document.names()}
+
+
+def board_file_problems(path, before: Optional[Dict[str, int]] = None, emptied: Iterable[str] = ()) -> List[str]:
+    """What is wrong with a saved board file, read from the disk: empty when it is whole.
+
+    A save that stops half way leaves a file that opens as a container and lacks the streams written last.
+    ``before``: the stream sizes of the file before the save (``stream_sizes``): every stream it had must still be
+    there, and one that held data must still hold some, unless it is named in ``emptied`` (the last via deleted).
+    """
+    try:
+        sizes = stream_sizes(path)
+    except (CompoundFileError, OSError, ValueError) as failure:
+        return [f"the file cannot be read as a compound file: {failure}"]
+    problems = [f"stream {name} is missing or empty" for name in CORE_STREAMS if not sizes.get(name)]
+    allowed = set(emptied)
+    for name, size in (before or {}).items():
+        if name not in sizes:
+            problems.append(f"stream {name} was there before the save and is gone")
+        elif size and not sizes[name] and name not in allowed:
+            problems.append(f"stream {name} held {size} bytes before the save and is empty")
+    return problems
+
+
+def rules_without_descriptor(call: Callable) -> List[str]:
+    """Rules that give no readable descriptor. A board that holds one cannot be saved: Altium stops while writing
+    the rules and leaves a truncated file without a message (a number written into an enumerated field does this)."""
+    rules = call("pcb_get_design_rules", {}, 300) or {}
+    return [rule.get("name", "?") for rule in rules.get("rules", []) if not rule.get("descriptor")]
+
+
+def save_board(call: Callable, board_path, backup_folder=None, label: str = "", keep: int = 12, wait: float = 20.0, emptied: Iterable[str] = (),
+               sleep: Callable = time.sleep) -> dict:
+    """Save the board that is in front with Altium's own File > Save, and prove it.
+
+    Order: the board is the active document; every rule has a descriptor; File > Save through the menu (the
+    bridge's own save tool answers "saved" also when nothing was written); the file gets newer; no dialog is
+    left open; the file is read back whole; a dated copy is kept and old copies are thinned to ``keep``.
+    Returns ``{"saved": bool, "reason", "copy"}``; with ``saved`` False nothing can be assumed of the file.
+    """
+    board_path = Path(board_path)
+    result = {"saved": False, "reason": "", "copy": None}
+    active = active_document(call)
+    if not _same_file(active.get("file_path", ""), board_path):
+        result["reason"] = f"the active document is {active.get('file_path') or 'unknown'}, not the board"
+        return result
+    broken = rules_without_descriptor(call)
+    if broken:
+        result["reason"] = f"rules without a readable descriptor (the save would be truncated): {', '.join(broken[:8])}"
+        return result
+    before_sizes = stream_sizes(board_path) if board_path.exists() else {}
+    before_time = board_path.stat().st_mtime if board_path.exists() else 0.0
+    call("app_menu", {"how": "run", "args": {"menu_path": "File|Save"}}, 300)
+    waited = 0.0
+    while waited < wait and not (board_path.exists() and board_path.stat().st_mtime > before_time):
+        sleep(1.0)
+        waited += 1.0
+    sleep(2.0)
+    dialogs = open_dialogs(call)
+    if dialogs:
+        result["reason"] = "a dialog is open after the save: " + "; ".join(f"{dialog['title']}: {dialog['message']}"[:120] for dialog in dialogs[:3])
+        return result
+    if not board_path.exists() or board_path.stat().st_mtime <= before_time:
+        result["reason"] = "the file did not get newer"
+        return result
+    problems = board_file_problems(board_path, before_sizes, emptied)
+    if problems:
+        result["reason"] = "the saved file is incomplete: " + "; ".join(problems[:6])
+        return result
+    result["saved"] = True
+    if backup_folder:
+        backup_folder = Path(backup_folder)
+        backup_folder.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        copy = backup_folder / f"{board_path.stem}_{stamp}{('_' + label) if label else ''}{board_path.suffix}"
+        shutil.copy2(board_path, copy)
+        result["copy"] = str(copy)
+        copies = sorted(backup_folder.glob(f"{board_path.stem}_*{board_path.suffix}"), key=lambda item: item.stat().st_mtime)
+        for old in copies[:-keep] if keep > 0 else []:
+            old.unlink()
+    return result
+
+
+# ------------------------------------------------------------------ checks and transfers
+
+
+def run_drc(call: Callable) -> dict:
+    """Altium's design rule check as counts: ``{"violations", "by_rule": [(rule, count)], "stopped_at_limit", "confirmed"}``."""
+    data = call("pcb_run_drc", {}, 600) or {}
+    if isinstance(data, (list, tuple)):
+        data = data[0] if data else {}
+    by_rule = [(rule.get("rule", ""), rule.get("violations", 0)) for rule in data.get("report_rules", []) if rule.get("violations")]
+    return {"violations": data.get("violation_count"), "by_rule": by_rule, "stopped_at_limit": bool(data.get("report_stopped_at_limit")),
+            "confirmed": data.get("drc_confirmed")}
+
+
+def place_copper(call: Callable, payload: Dict[str, list], batch: int = 250) -> dict:
+    """Planned tracks and vias (``layout.plan.payload``) placed on the board in front: ``{"tracks", "vias"}`` sent."""
+    tracks = payload.get("tracks", [])
+    for start in range(0, len(tracks), batch):
+        call("pcb_place_tracks", {"tracks": tracks[start : start + batch]}, 300)
+    vias = payload.get("vias", [])
+    if vias:
+        call("pcb_place_vias", {"vias": vias}, 300)
+    return {"tracks": len(tracks), "vias": len(vias)}
+
+
+def transfer_state(call: Callable, project_file, close: bool = True, sleep: Callable = time.sleep) -> dict:
+    """Whether Design > Import Changes would change the board that is in front.
+
+    Altium opens no change order when nothing differs but a message whose title holds "No Differences"; otherwise
+    the dialog "Engineering Change Order". Returns ``{"state": "in_sync" | "changes" | "unknown", "dialogs": [titles]}``.
+    The change order is closed again without being executed; what it lists is read from a picture of the dialog
+    (its grid has no window text). This is Altium's own comparison: ``hwd netlist compare`` is the quick one.
+    """
+    name = Path(project_file).name
+    call("app_menu", {"how": "click", "args": {"menu_path": f"Design|Import Changes From {name}", "may_steal_focus": True, "expect_dialog": ""}}, 180)
+    sleep(3.0)
+    titles = [dialog["title"] for dialog in open_dialogs(call)]
+    state = "unknown"
+    for title in titles:
+        if "No Differences" in title:
+            state = "in_sync"
+        elif title == "Engineering Change Order":
+            state = "changes"
+    if close:
+        for title in titles:
+            if title == "Engineering Change Order":
+                call("app_press_dialog_button", {"button_caption": "Close", "dialog_title": title}, 120)
+            elif "No Differences" in title:
+                call("app_press_dialog_button", {"button_caption": "OK", "dialog_title": title}, 120)
+        sleep(1.0)
+    return {"state": state, "dialogs": titles, "left_open": [dialog["title"] for dialog in open_dialogs(call)] if close else titles}
