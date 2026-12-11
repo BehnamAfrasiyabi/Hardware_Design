@@ -1492,6 +1492,34 @@ def command_patch_board_texts(arguments) -> int:
     return 3 if result["problems"] else 0
 
 
+def command_lib_pins(arguments) -> int:
+    from .altium import schlib as schlib_module
+
+    library = schlib_module.read_schlib(arguments.library)
+    wanted = arguments.symbol.lower()
+    matches = [symbol for symbol in library["symbols"] if symbol["lib_ref"].lower() == wanted] or [
+        symbol for symbol in library["symbols"] if wanted in symbol["lib_ref"].lower()
+    ]
+    if len(matches) != 1:
+        names = ", ".join(symbol["lib_ref"] for symbol in (matches or library["symbols"])[:30])
+        print(f"{len(matches)} symbols match '{arguments.symbol}' in {library['file']}: {names}", file=sys.stderr)
+        return 2
+    symbol = matches[0]
+    for pin in symbol["pins"]:
+        pin["end_mil"] = list(schlib_module.pin_end(pin))
+    if arguments.json:
+        _print_json(symbol)
+        return 0
+    print(f"{symbol['lib_ref']} ({library['file']}): {symbol['parts']} part(s), body {symbol['body']} mil, footprints {', '.join(symbol['footprints']) or '-'}")
+    print("  pin    name                 part  wire end (mil)   points")
+    points_to = {0: "right", 1: "up", 2: "left", 3: "down"}
+    for pin in sorted(symbol["pins"], key=lambda pin: (pin["part"], netlist_module._natural(pin["designator"]))):
+        hidden = "  hidden" if pin["hidden"] else ""
+        mode = f"  mode {pin['display_mode']}" if pin["display_mode"] else ""
+        print(f"  {pin['designator']:<6} {pin['name']:<20} {pin['part']:<5} {str(tuple(pin['end_mil'])):<16} {points_to[pin['orientation']]}{hidden}{mode}")
+    return 0
+
+
 def _parse_value(text: str):
     """A value given on the command line: JSON when it reads as JSON (numbers, lists, objects), else the text."""
     try:
@@ -1842,6 +1870,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     database = argparse.ArgumentParser(add_help=False)
     database.add_argument("--dblib", help="the database library file (default: the one given to 'lib index')")
+    lib_pins = lib_commands.add_parser("pins", parents=[common], help="where the pins of a library symbol end: what a sheet is planned with")
+    lib_pins.add_argument("library", help="the .SchLib")
+    lib_pins.add_argument("symbol", help="its library reference (or a part of it that only one symbol has)")
+    lib_pins.set_defaults(handler=command_lib_pins)
     lib_check = lib_commands.add_parser("check", parents=[common, database], help="check the database: keys, symbols, footprints, columns")
     lib_check.set_defaults(handler=command_lib_check)
     lib_lcsc = lib_commands.add_parser("lcsc", parents=[common], help="read one part from LCSC by its number (C1234)")

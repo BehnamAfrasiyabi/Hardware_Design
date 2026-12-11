@@ -216,6 +216,16 @@ class CompareTests(unittest.TestCase):
         self.assertIn("net B has other pins; only in the board: C9.1", sentences)
         self.assertIn("nets D, E of the sheets are one net DE in the board (D: R8.1, R9.1; E: R10.1, R11.1)", sentences)
 
+    def test_pins_that_changed_places_are_named(self):
+        first = {"SDA": ["U1.1", "P4.3", "R1.1"], "SCL": ["U1.2", "P4.4", "R2.1"]}
+        second = {"SDA": ["U1.1", "P4.4", "R1.1"], "SCL": ["U1.2", "P4.3", "R2.1"]}      # two pins of the connector exchanged
+        (record,) = netlist.differences(first, second)
+        self.assertEqual(record["kind"], "mixed")
+        self.assertEqual(record["moved"], [("P4.4", "SCL", "SDA"), ("P4.3", "SDA", "SCL")])
+        (sentence,) = netlist.compare(first, second, "the plan", "the sheets")
+        self.assertIn("P4.4 is on SCL in the plan and on SDA in the sheets", sentence)
+
+
     def test_names_aliases_and_single_pins(self):
         first = {"OUT": ["R1.2", "R2.1"], "LONELY": ["TP1.1"]}
         second = {"IN": [("R1", "2"), ("R2", "1")]}                                 # pins as pairs are read too

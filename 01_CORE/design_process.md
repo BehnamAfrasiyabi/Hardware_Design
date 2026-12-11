@@ -68,7 +68,7 @@ When he has made fabrication files himself, `hwd fab review <folder>` on them is
 |---|---|---|
 | Brief, run state | `hwd brief`, `hwd flow` | |
 | Library | `hwd lib ...` | offline edits of footprints (pads, mask, paste, 3D) |
-| Schematic | readers, `hwd frames`, `hwd check`, `hwd patterns`, `hwd sheets`, `hwd netlist` (net lists of sheets, of a board and of a plan, and their comparison) | planning model of a sheet, drawing it through the bridge |
+| Schematic | readers, `hwd frames`, `hwd check`, `hwd patterns`, `hwd sheets`, `hwd netlist` (net lists of sheets, of a board and of a plan, and their comparison), `hwd lib pins`, the schematic kit `hwdesign/schematic` (the planning model of a sheet with its checks, the planned sheets joined, the sheet drawn through the bridge and read back) | an empty sheet on the engineer's template, texts of parts moved after drawing |
 | Board | `hwd review board` (with the connectivity of every net), `hwd fab review`, readers, the routing kit and the silkscreen kit `hwdesign/layout` (world, search, drawn tracks, the plan as a board, its difference; text sizes, the surface, the designator placer), `hwd patch board-texts` | placement helper, ground and stitching, pushing a plan through the bridge |
 | Live link | `hwd altium ...`, known traps in `04_TOOLS/eda-agent/README.md` | guarded save with read-back, rule health, reading the change order, running OutJobs and closing what they open |
 

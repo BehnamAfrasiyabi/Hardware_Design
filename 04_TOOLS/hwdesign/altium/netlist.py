@@ -496,18 +496,6 @@ def join_sheets(sheets: Iterable, scope: str = "automatic") -> Dict[str, object]
     """
     if scope not in SCOPES.values():
         raise ValueError(f"unknown scope {scope!r}: one of {', '.join(SCOPES.values())}")
-    parent: Dict[int, int] = {}
-
-    def find(item: int) -> int:
-        parent.setdefault(item, item)
-        while parent[item] != item:
-            parent[item] = parent[parent[item]]
-            item = parent[item]
-        return item
-
-    def join(first: int, second: int) -> None:
-        parent[find(first)] = find(second)
-
     groups: List[dict] = []
     notes: List[str] = []
     not_resolved: Dict[str, List[str]] = defaultdict(list)
@@ -526,10 +514,36 @@ def join_sheets(sheets: Iterable, scope: str = "automatic") -> Dict[str, object]
         for what, count in sorted(result["unresolved"].items()):
             not_resolved[what].append(sheet.name)
         for group in result["groups"]:
-            find(len(groups))
             groups.append({**group, "sheet": sheet.name})
     for what, names in sorted(not_resolved.items()):
         notes.append(f"NOT RESOLVED: {what} on {', '.join(names[:6])}{' ...' if len(names) > 6 else ''}; nets that pass through them are incomplete here")
+    joined = join_groups(groups, scope, notes)
+    joined["sheets"] = read
+    return joined
+
+
+def join_groups(groups: List[dict], scope: str = "automatic", notes: Optional[List[str]] = None) -> Dict[str, object]:
+    """Join the nets of several sheets given as groups: ``{"sheet", "pins", "power", "labels", "ports", "entries"}``,
+    one for every piece of wiring, with the names that touch it by kind. ``entries`` are ``(sheet file, name)``
+    pairs of the sheet entries on it. Saved sheets (``join_sheets``) and planned sheets are joined by this one rule.
+    """
+    if scope not in SCOPES.values():
+        raise ValueError(f"unknown scope {scope!r}: one of {', '.join(SCOPES.values())}")
+    notes = notes if notes is not None else []
+    parent: Dict[int, int] = {}
+
+    def find(item: int) -> int:
+        parent.setdefault(item, item)
+        while parent[item] != item:
+            parent[item] = parent[parent[item]]
+            item = parent[item]
+        return item
+
+    def join(first: int, second: int) -> None:
+        parent[find(first)] = find(second)
+
+    for index in range(len(groups)):
+        find(index)
     if scope == "automatic":
         if any(group["entries"] for group in groups):
             scope = "hierarchical"
@@ -602,7 +616,7 @@ def join_sheets(sheets: Iterable, scope: str = "automatic") -> Dict[str, object]
         others = sorted((entry["power"] | entry["ports"] | entry["labels"] | entry["entries"]) - {name})
         if others:
             aliases[name] = others
-    return {"nets": nets, "aliases": aliases, "sheets": read, "scope": scope, "hierarchy": hierarchy, "notes": notes}
+    return {"nets": nets, "aliases": aliases, "scope": scope, "hierarchy": hierarchy, "notes": notes}
 
 
 def board_netlist(board) -> Dict[str, List[str]]:
@@ -684,7 +698,19 @@ def differences(first: Dict[str, Iterable], second: Dict[str, Iterable], names: 
         elif len(right) == 1:
             found.append({**record, "kind": "merged", "parts": {name: sorted(one[name], key=_natural) for name in left}})
         else:
-            found.append({**record, "kind": "mixed"})
+            # every net of the first has a counterpart: the net of the second it shares most pins with; a pin
+            # that is on another one has moved
+            moved = []
+            for name in left:
+                shared = defaultdict(int)
+                for pin in one[name]:
+                    if pin in two_of_pin:
+                        shared[two_of_pin[pin]] += 1
+                if not shared:
+                    continue
+                counterpart = max(sorted(shared), key=lambda other: shared[other])
+                moved += [(pin, name, two_of_pin[pin]) for pin in sorted(one[name], key=_natural) if pin in two_of_pin and two_of_pin[pin] != counterpart]
+            found.append({**record, "kind": "mixed", "moved": moved})
     order = {"missing": 0, "extra": 1, "merged": 2, "split": 3, "mixed": 4, "pins": 5, "name": 6}
     found.sort(key=lambda record: (order[record["kind"]], _natural((record["first"] or record["second"])[0])))
     return found
@@ -718,7 +744,8 @@ def describe(record: dict, first_name: str = "first", second_name: str = "second
     if kind == "merged":
         parts = "; ".join(f"{name}: {_some(pins, 5)}" for name, pins in record["parts"].items())
         return f"nets {_some(left)} of {first_name} are one net {right[0]} in {second_name} ({parts})" + tail
-    return f"nets {_some(left)} of {first_name} and {_some(right)} of {second_name} share pins in another way" + tail
+    moved = "; ".join(f"{pin} is on {first_net} in {first_name} and on {second_net} in {second_name}" for pin, first_net, second_net in record.get("moved", [])[:8])
+    return f"nets {_some(left)} share their pins differently in {first_name} and in {second_name}" + (f": {moved}" if moved else "") + tail
 
 
 def compare(first: Dict[str, Iterable], second: Dict[str, Iterable], first_name: str = "first", second_name: str = "second",
@@ -806,7 +833,8 @@ def load(source) -> Dict[str, object]:
             raise ValueError(f"{source.name}: expected {{net: [pins]}} or {{\"nets\": {{net: [pins]}}}}")
         nets = {name: sorted(_pin_sets({name: pins})[name], key=_natural) for name, pins in nets.items()}
         parts = data.get("parts") if isinstance(data.get("parts"), dict) else None
-        return {"kind": "list", "name": f"list {source.stem}", "nets": nets, "parts": parts, "notes": []}
+        aliases = data.get("aliases") if isinstance(data.get("aliases"), dict) else {}
+        return {"kind": "list", "name": f"list {source.stem}", "nets": nets, "parts": parts, "notes": [], "aliases": aliases}
     raise ValueError(f"cannot read a net list from {source.name}: expected .PrjPcb, .SchDoc, .PcbDoc or .json")
 
 

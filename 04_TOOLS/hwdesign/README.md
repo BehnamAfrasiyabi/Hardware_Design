@@ -137,6 +137,7 @@ machines, make it its own **private** repository; do not add it to this one.
 | `lib set <PartNumber> Column=value …` / `lib prefer <PartNumber> [--off]` | Correct cells of one part; set or take back the engineer's mark. |
 | `lib refresh [--sheet] [--where] [--max] [--fetch-only]` | Read stock, price and lifecycle from LCSC for the rows that have an LCSC number. |
 | `lib link-lcsc [--sheet] [--where] [--max] [--fetch-only]` | Find the LCSC number of rows that have none, by their exact manufacturer part number. |
+| `lib pins <library.SchLib> <symbol>` | Where the pins of a library symbol end, its body and its footprints: what a sheet is planned with. |
 | `lib check` | Keys that repeat, symbols and footprints that do not exist, malformed cells, sheets the DbLib does not offer. Exit code 1 on an error. |
 | `lib audit <project.PrjPcb \| sheet.SchDoc> [--min-stock] [--count]` | A design against the database: source library, LCSC stock, lifecycle, parts cost. Exit code 1 on a warning. |
 | `lib sync-dblib` | Make the DbLib offer every sheet of the workbook as a table. |
@@ -544,6 +545,22 @@ Not measured: the copper of pours (it is not rebuilt here: whether a pour reache
 rule check's answer), currents of single branches, heat, whether a mark means what it should, anything about the
 enclosure beyond the height zones and screw heads given in the brief. The reader takes pad shapes as rectangles
 or ovals and text as its stored box.
+
+## Schematic kit
+
+`hwdesign/schematic` holds a sheet as data before it is drawn, and draws it from that data.
+
+| Module | What it gives |
+|---|---|
+| `altium/schlib.py` | `read_schlib`, `symbol_table`: every symbol of a `.SchLib` with its pins (number, name, place, length, direction, part, hidden) and the box of its body. Checked against 1179 symbols of a real library. |
+| `schematic/plan.py` | `Catalog`: what may be placed, by a short name: a row of the database library (its symbol and footprint come from the row) or a library symbol for a part that is not bought. `Plan`: parts, wires written from pin to pin (`"U1.VIN"`), power ports, net labels, sheet ports, No-ERC marks, frames and notes; `add_at` places a part so that one of its pins ends on a point. `TopPlan`: sheet symbols and their entries. |
+| `Plan.check()` | The net list the geometry makes against the one written down (`expect`), shorts between names, open pins without a mark, names that touch nothing, wires off the 100 mil grid or outside the usable area of the sheet. Milliseconds: it runs after every change of the plan. |
+| `planned_netlist`, `save_planned` | The planned sheets joined as Altium joins them, written as the list `hwd netlist compare <planned.json> <project.PrjPcb>` holds against the drawn sheets and the board. |
+| `schematic/draw.py` | `sheet_requests`: the plan as the items of the bridge's tools; `draw_sheet`: parts, save, `check_parts` (every part, its row, its footprint, where each pin ends), wiring, save, `check_netlist`. It stops at the first check that fails; the bridge's replies are never taken as proof. |
+
+A plan is ordinary Python that calls these: a function per sheet, small helpers for what repeats (a capacitor
+hanging from a rail, a pull-up, a test point). On a real design of ten sheets, 171 parts and 97 nets the plans are
+built and checked in 0.1 s, and the planned list agrees with the drawn sheets and the board pin by pin.
 
 ## Net lists
 
