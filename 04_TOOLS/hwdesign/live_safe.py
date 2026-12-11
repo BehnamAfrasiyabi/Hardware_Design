@@ -184,26 +184,50 @@ def run_drc(call: Callable) -> dict:
 
 
 def place_copper(call: Callable, payload: Dict[str, list], batch: int = 250) -> dict:
-    """Planned tracks and vias (``layout.plan.payload``) placed on the board in front: ``{"tracks", "vias"}`` sent."""
+    """Planned tracks and vias (``layout.plan.payload``) placed on the board in front, and counted.
+
+    Returns ``{"tracks", "vias"}`` as the bridge says it placed them; raises when it placed fewer than were sent or
+    reports a failure. A via must name its net under ``net`` and a track under ``net_name``: a row with the wrong
+    key is placed without a net and without a word, so a via row that carries ``net_name`` is refused here.
+    """
     tracks = payload.get("tracks", [])
-    for start in range(0, len(tracks), batch):
-        call("pcb_place_tracks", {"tracks": tracks[start : start + batch]}, 300)
     vias = payload.get("vias", [])
+    wrong = [row for row in vias if "net_name" in row] + [row for row in tracks if "net" in row]
+    if wrong:
+        raise ValueError(f"{len(wrong)} row(s) name their net under the wrong key (tracks: net_name, vias: net)")
+    placed_tracks = 0
+    for start in range(0, len(tracks), batch):
+        part = tracks[start : start + batch]
+        reply = call("pcb_place_tracks", {"tracks": part}, 300) or {}
+        if reply.get("failed"):
+            raise RuntimeError(f"tracks not placed: {reply.get('failed')} of {len(part)}")
+        placed_tracks += int(reply.get("placed", len(part)))
+    placed_vias = 0
     if vias:
-        call("pcb_place_vias", {"vias": vias}, 300)
-    return {"tracks": len(tracks), "vias": len(vias)}
+        reply = call("pcb_place_vias", {"vias": vias}, 300) or {}
+        if reply.get("failed") or reply.get("unknown_layers"):
+            raise RuntimeError(f"vias not placed: failed {reply.get('failed')}, unknown layers {reply.get('unknown_layers')}")
+        placed_vias = int(reply.get("placed", len(vias)))
+    if placed_tracks != len(tracks) or placed_vias != len(vias):
+        raise RuntimeError(f"placed {placed_tracks} of {len(tracks)} tracks and {placed_vias} of {len(vias)} vias")
+    return {"tracks": placed_tracks, "vias": placed_vias}
 
 
 def transfer_state(call: Callable, project_file, close: bool = True, sleep: Callable = time.sleep) -> dict:
     """Whether Design > Import Changes would change the board that is in front.
 
     Altium opens no change order when nothing differs but a message whose title holds "No Differences"; otherwise
-    the dialog "Engineering Change Order". Returns ``{"state": "in_sync" | "changes" | "unknown", "dialogs": [titles]}``.
+    the dialog "Engineering Change Order". Returns ``{"state": "in_sync" | "changes" | "unknown" | "not_run", "dialogs": [titles]}``.
+    The menu is pressed by synthesised input: the link must be opened with ``allow_ui=True`` (it takes the focus for
+    a moment), otherwise the state is ``not_run`` with the reason.
     The change order is closed again without being executed; what it lists is read from a picture of the dialog
     (its grid has no window text). This is Altium's own comparison: ``hwd netlist compare`` is the quick one.
     """
     name = Path(project_file).name
-    call("app_menu", {"how": "click", "args": {"menu_path": f"Design|Import Changes From {name}", "may_steal_focus": True, "expect_dialog": ""}}, 180)
+    reply = call("app_menu", {"how": "click", "args": {"menu_path": f"Design|Import Changes From {name}", "may_steal_focus": True, "expect_dialog": ""}}, 180) or {}
+    if reply.get("ok") is False:
+        # the click was not made: a link opened without synthesised input (the default) cannot press a menu
+        return {"state": "not_run", "reason": str(reply.get("reason", ""))[:300], "dialogs": [], "left_open": []}
     sleep(3.0)
     titles = [dialog["title"] for dialog in open_dialogs(call)]
     state = "unknown"

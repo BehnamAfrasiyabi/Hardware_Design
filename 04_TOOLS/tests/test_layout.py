@@ -85,6 +85,8 @@ class RoutingKitTests(unittest.TestCase):
         self.assertAlmostEqual(rows["tracks"][0]["x1"], 12.0 / 0.0254, places=3)
         self.assertEqual(rows["tracks"][0]["layer"], "TopLayer")
         self.assertAlmostEqual(rows["vias"][0]["hole_size"], 0.5 / 0.0254, places=3)
+        self.assertEqual((rows["tracks"][0]["net_name"], rows["vias"][0]["net"]), ("SIG", "SIG"))    # the two tools name the net differently
+        self.assertNotIn("net_name", rows["vias"][0])
 
     def test_the_join_at_a_pad_has_no_odd_angle(self):
         joined = route.Router._join_end((59.07, 43.85), [(59.1, 43.9), (59.1, 50.0), (60.0, 50.9)])
@@ -92,6 +94,31 @@ class RoutingKitTests(unittest.TestCase):
         self.assertAlmostEqual(joined[1][0], 59.1, places=3)                        # onto the line of the first leg
         self.assertAlmostEqual(joined[1][1] - joined[0][1], joined[1][0] - joined[0][0], places=3)   # by a 45 degree step
         self.assertEqual(route.Router._join_end((5.0, 5.0), [(5.0, 5.0), (6.0, 5.0)]), [(5.0, 5.0), (6.0, 5.0)])
+
+
+class PlacementTests(unittest.TestCase):
+    def test_a_part_moves_with_what_its_footprint_owns(self):
+        from hwdesign.layout import place
+
+        board = small_board()
+        part = board.component("R1")                                                # at (8, 8), pads at 7.2 and 8.8
+        board.tracks.append(pcbgeom.Track(net="", layer=33, start=(7.0, 8.6), end=(9.0, 8.6), width=0.15, component=part.index, in_polygon=False, keepout=False))
+        part.drawn_box = (7.0, 7.4, 9.0, 8.6)
+        planned = place.moved(board, {"R1": {"x": 20.0, "y": 10.0, "rotation": 90}, "C1": {"y": 20.0}})
+        moved = planned.component("R1")
+        self.assertEqual((moved.x, moved.y, moved.rotation), (20.0, 10.0, 90.0))
+        self.assertEqual([(pad.name, pad.x, pad.y) for pad in moved.pads], [("1", 20.0, 9.2), ("2", 20.0, 10.8)])
+        self.assertEqual(moved.drawn_box, (19.4, 9.0, 20.6, 11.0))
+        line = next(track for track in planned.tracks if track.component == part.index)
+        self.assertEqual((line.start, line.end), ((19.4, 9.0), (19.4, 11.0)))
+        self.assertEqual(planned.component("C1").y, 20.0)
+        self.assertEqual((part.x, part.y, part.pads[0].x), (8, 8, 7.2))             # the board given is as it was
+        self.assertIn("SIG", boardreview.net_groups(planned))
+        rows = place.payload(board, {"R1": {"x": 20.0, "y": 10.0, "rotation": 90}, "C1": {"y": 20.0}})
+        self.assertEqual(rows[0], {"designator": "R1", "x": round(20.0 / 0.0254, 4), "y": round(10.0 / 0.0254, 4), "rotation": 90.0})
+        self.assertNotIn("rotation", rows[1])
+        with self.assertRaises(KeyError):
+            place.moved(board, {"Q9": {"x": 1}})
 
 
 class ConnectivityTests(unittest.TestCase):

@@ -34,4 +34,4 @@ imported where they are needed: block frames into a schematic sheet
 silkscreen kits (``numpy``; ``scipy`` when installed).
 """
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"

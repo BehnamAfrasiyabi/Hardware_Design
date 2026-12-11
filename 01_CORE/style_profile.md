@@ -49,7 +49,7 @@ Revision 35, updated 2026-12-11. 35 approved rule(s), 0 limited to one project, 
 |---|---|---|---|---|
 | `PCB.APPEARANCE` | Beside every engineering rule the board must look good: neat enough to be presented. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |
 | `PCB.CONNECTOR_GUIDES` | The board carries guides for its connections wherever it can: every connector says what each pin is for, as on his earlier boards, and the direction of parts such as LEDs is marked. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |
-| `PCB.CONVEYOR_SIDES` | For production by machine the parts keep at least 5 mm from the board edge on two sides. On the other two sides parts may come as near the edge as wanted, within the standard, as connectors and plugs do. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |
+| `PCB.CONVEYOR_SIDES` | For production by machine the parts keep at least 5 mm from the board edge on two opposite sides, measured from the edge of the part itself. The fiducial marks stay out of those two strips as well. On the other two sides parts may come as near the edge as wanted, within the standard, as connectors and plugs do. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |
 | `PCB.DESIGNATORS` | Designators are readable and it is clear which part each one belongs to. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |
 | `PCB.EMC` | The board is laid out to EMC and EMI practice. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |
 | `PCB.FEW_VIAS` | Use as few vias as possible. | no | stated by the engineer | 2026-12-11 by Behnam Afrasyabi |

@@ -132,6 +132,39 @@ class BoardReviewTests(unittest.TestCase):
         self.assertGreaterEqual(report["notes"]["routing"]["off_angle_segments"], 1)
         self.assertIn("short_segment", kinds(report))
 
+
+    def test_what_is_hidden_or_held_is_not_reported(self):
+        board = make_board()
+        add_part(board, "P1", 20, 15, [("1", "N", 0, 0, 2.0, 2.2, 0.9)], footprint="XH01")
+        track(board, "N", (20.0, 15.0), (20.03, 13.9))             # a slanted join of 1.1 mm from the middle of the pad to its edge: inside the pad
+        track(board, "N", (20.03, 13.9), (20.03, 8.0))
+        track(board, "N", (20.03, 8.0), (20.1, 7.93))              # a jog of 0.1 mm, held at both ends
+        track(board, "N", (20.1, 7.93), (20.1, 5.0))
+        track(board, "N", (12.0, 6.0), (20.1, 6.0))                # ends on the middle of the last one: a T, and no stray piece
+        routing = boardreview.review_board(board, {"fiducials_min": 0})["notes"]["routing"]
+        self.assertEqual((routing["off_angle_segments"], routing["short_segments"]), (0, 0))
+        track(board, "N", (30.0, 6.0), (30.0, 6.0002))             # a track of no length
+        track(board, "N", (12.0, 6.0), (12.0, 6.15))               # a short piece whose far end hangs free
+        report = boardreview.review_board(board, {"fiducials_min": 0})
+        messages = [finding["message"] for finding in report["findings"] if finding["check"] == "short_segment"]
+        self.assertEqual(len(messages), 2)
+        self.assertTrue(any("track of no length" in message for message in messages))
+        self.assertTrue(any("with a free end" in message for message in messages))
+
+    def test_a_fiducial_under_the_rail_of_the_conveyor(self):
+        board = make_board()                                       # 40 x 30 mm
+        chip(board, "R1", 20, 15, "A", "B")
+        mark = add_part(board, "FID1", 6, 4.4, [("1", "", 0, 0, 1.0, 1.0, 0)], footprint="FID", body=False)
+        mark.pads[0].mask_expansion = 0.5                          # the opening reaches from 3.4 to 5.4 mm above the bottom edge
+        limits = {"fiducials_min": 0, "rail_margin": 5.0, "rail_sides": ["bottom", "top"]}
+        found = [finding["message"] for finding in boardreview.review_board(board, limits)["findings"] if finding["check"] == "conveyor_side"]
+        self.assertEqual(len(found), 1)
+        self.assertIn("fiducial FID1: the opening of its mark reaches to 3.40 mm from the bottom edge", found[0])
+        mark.pads[0].y = mark.y = 6.2                              # the opening begins 5.2 mm from the edge
+        self.assertEqual([f for f in boardreview.review_board(board, limits)["findings"] if f["check"] == "conveyor_side"], [])
+        sides = {"fiducials_min": 0, "rail_margin": 5.0, "rail_sides": ["left", "right"]}
+        self.assertEqual([f for f in boardreview.review_board(board, sides)["findings"] if f["check"] == "conveyor_side"], [])   # 5 mm from the left edge
+
     def test_a_corner_on_a_pad_is_not_a_corner(self):
         board = make_board()
         chip(board, "R1", 10, 10, "N", "B")

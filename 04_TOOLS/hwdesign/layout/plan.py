@@ -105,7 +105,7 @@ def payload(board: pcbgeom.Board, tracks: List[dict], vias: List[dict]) -> Dict[
     via_rows = []
     for via in vias:
         x, y = to_mils(board, via["x"], via["y"])
-        via_rows.append({"x": x, "y": y, "size": round(via["diameter"] / 0.0254, 4), "hole_size": round(via["hole"] / 0.0254, 4), "net_name": via["net"]})
+        via_rows.append({"x": x, "y": y, "size": round(via["diameter"] / 0.0254, 4), "hole_size": round(via["hole"] / 0.0254, 4), "net": via["net"]})    # the track tool says net_name, the via tool net
     return {"tracks": track_rows, "vias": via_rows}
 
 

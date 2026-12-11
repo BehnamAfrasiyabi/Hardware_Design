@@ -6,6 +6,17 @@ License: Apache-2.0. The upstream license is retained here.
 ## Purpose
 Provide a practical bridge between an AI assistant and a running Altium Designer session. Upstream documents live schematic, PCB, library, project, audit, BOM, netlist, and manufacturing workflows through MCP.
 
+## Where the bridge is kept, and how it is installed
+eda-agent is third-party software (Apache-2.0) with its own repository. It is not part of this repository: its source lives beside these notes, in `04_TOOLS/eda-agent/source/`, on the machine that uses it, and git ignores that folder.
+
+- The notes and traps below were written against **eda-agent 0.8.1, commit `a932ec3`**. Tool names and arguments change between versions: a newer version must be tried on a copy of a project before these notes are trusted for it.
+- Install (Windows, Python 3.11, beside these notes):
+  1. `git clone https://github.com/salitronic/eda-agent 04_TOOLS/eda-agent/source`, then `git -C 04_TOOLS/eda-agent/source checkout a932ec3`
+  2. `py -3.11 -m pip install -e 04_TOOLS/eda-agent/source` (this puts `eda-agent.exe` into the Scripts folder of that Python)
+  3. In Altium the bridge runs as a script that eda-agent places in the user's own folder (`%USERPROFILE%\EDA Agent`); `eda-agent relaunch` asks the running Altium to start it.
+- `hwdesign` finds the bridge as `eda-agent` on the path, or by the command in the environment variable `HWD_EDA_AGENT`.
+- The source folder may be moved: run step 2 again from its new place (the installation points at the folder), and nothing else changes.
+
 ## Important status
 The upstream README explicitly labels the project experimental and warns that some tools may crash the Altium DelphiScript engine. This repository does not certify its safety or reliability.
 
@@ -100,6 +111,11 @@ Found while finishing a board for fabrication (fifth session: silkscreen, rules,
 - Never call `app_save_all` or `app_detach` while the person has unsaved work.
 - After changing nets or wires by script, reopen the document before reading a netlist, an ERC or a DRC, and say that you did.
 - Save the document before any call you have not used before; a hang costs everything since the last save.
+- **`pcb_place_vias` takes the net as `net`, `pcb_place_tracks` as `net_name`.** A via row with `net_name` is placed without a net and the reply says nothing; the rule check then reports the via as a short. `hwdesign.live_safe.place_copper` refuses such a row and counts what was placed.
+- **`pcb_unroute(nets=[…])` takes up one net's tracks and vias and nothing else.** With a plan of the net as data (`layout.plan`), taking a net up and placing it anew is safer than picking single segments; `pcb_delete_object` at a point away from every junction (reply `others_as_close: 0`) removes one segment.
+- **A designator turns with its part.** After `pcb_move_components` with a new rotation the designator has the part's new angle, and the bridge cannot turn it back: plan the designators of turned parts with the angle they have after the move.
+- **A menu is pressed only by synthesised input** (`app_menu`, `how="click"`): a server started with `EDA_AGENT_UI_AUTOMATION=0` answers `ok: false`. `how="run"` (File|Save) needs no input. Open a link with `allow_ui=True` for the one call that needs it.
+- **`obj_query` on `eComponentObject` returns an empty `Height`.** The height of a footprint is set in the library (`lib_set_footprint_height`), not read or written on the board this way.
 - Keep the plan of a board (placement, routes, texts) in a file and check it before sending it: clearances, 45° angles, connectivity. Altium's DRC then confirms the plan instead of finding it.
 - Altium's default stroke font is about 0.97 of its height wide per character. Leave that much room for silkscreen text, and check it with the Silk To Silk rule at its default 10 mil.
 - A save is done when the file has been read back, not when the call returns. A variant works when an output lacks the part, not when the variant is listed.

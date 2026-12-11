@@ -530,9 +530,9 @@ ones from `--limit name=value`, the rest from the defaults in `boardreview.py`.
 | `unrouted` | A net whose pads are not all joined by copper: the groups of pads are named. Tracks, arcs, fills and regions of the net are followed, vias and through-hole pads join the layers. A net that has a pour is taken as joined by it (`pour_nets`). |
 | `via_at_pad` | A via in, touching or nearer than the limit to a soldered pad, of any net. |
 | `track_between_pads` | A track of another net between the two pads of a small part. |
-| `corner`, `off_angle`, `short_segment` | Corners sharper than a right angle, right angles, segments off the 45-degree grid, stray pieces shorter than 0.2 mm that end on nothing. |
+| `corner`, `off_angle`, `short_segment` | Corners sharper than a right angle, right angles, segments off the 45-degree grid, short pieces with a free end, tracks of no length. A slanted join that lies inside one pad is not seen on the board and is not reported; a short piece held at both ends is a jog, not a stray piece. |
 | `track_current` | Segments of a net narrower than its current asks (IPC-2221, outer layer). One current per net: a branch to a small load is narrow by right, so this is a place to look, not a fault. |
-| `conveyor_side` | Machine assembly: parts in the strip (`rail_margin`, usually 5 mm) along the two opposite sides the conveyor holds (`rail_sides`). With no sides named, any free pair will do; the notes give the free strip of every side. |
+| `conveyor_side` | Machine assembly: parts in the strip (`rail_margin`, usually 5 mm) along the two opposite sides the conveyor holds (`rail_sides`), measured from the part's own edge (pads and drawn body). A fiducial counts by the opening of its mark: under the rail the machine cannot see it. With no sides named, any free pair will do; the notes give the free strip of every side. |
 | `part_gap`, `part_at_edge`, `outside_board`, `assembly_side`, `package_size` | Pads of neighbours too close; parts near the edge (edge connectors excepted); parts on the wrong side or smaller than wanted. Parts inside the footprint of another part are taken as alternates of it. |
 | `silk_on_pad`, `silk_on_silk`, `silk_size`, `designator_missing`, `designator_far`, `designator_ambiguous` | Printed text against pad openings and other text, its size, and whether a designator reads as its own part's. |
 | `legend` | A pin name printed at a pad whose net is another one, while a different pad of that part carries the named net. |
@@ -602,6 +602,7 @@ structures, not faults.
 |---|---|
 | `layout/world.py` | `build(board, clearance=…, default_width=…, via_size=…, via_hole=…)`: a routing world from a board read with `pcbgeom.read_board`: outline and cut-outs, pads with their nets, bodies of small parts closed to other nets, existing copper (`copper=True`), boxes without copper, widths per net. |
 | `layout/route.py` | `Router`: `route_net(net)` searches a net on the grid with corners of 45 degrees and as few vias as the cost allows; `draw(net, layer, points, width)` takes a track drawn by hand and refuses it when it breaks a clearance; `Pen` writes such a track as steps (`go("E", x=…)`, `go("NE", y=…)`). |
+| `layout/place.py` | `moved(board, {"D10": {"x": …, "y": …, "rotation": 90}})`: a copy of the board with parts moved and turned, pads, footprint silk and texts with them, for the review to judge a placement before anything moves; `payload(...)`: the same moves for the bridge. |
 | `layout/ground.py` | `model(router, board)`: where the pours of both layers can be, their connected groups, and the pads of the ground net the main group does not reach; `tie_to_plane(router, board, pad)`: a short top track from such a pad to a via in solid bottom pour, a web of solder mask away from every pad; `stitch(router, board, surface)`: stitching vias on a staggered grid, only where both layers are solid pour, clear of parts, print, openings and edges. |
 | `layout/plan.py` | `as_board(board, router)`: the plan as a board, so that `review board` measures it before it exists; `difference(board, router)`: what to delete and what to place, leaving what is already there; `payload(...)`: the rows the bridge places, in mil. |
 
@@ -691,8 +692,8 @@ A design session works on the live board through `hwdesign.live_safe`, which tak
 | `save_board(call, board, backup_folder)` | A save that reports success and leaves a truncated file. Order: the board is in front, every rule has a readable descriptor, File > Save through the menu, the file gets newer, no dialog is left open, the file is read back whole against what it held before, a dated copy is kept. |
 | `rules_without_descriptor(call)` | A rule with a number in an enumerated field: such a board cannot be saved. Read after every rule edit. |
 | `run_drc(call)` | The rule check as counts by rule. |
-| `place_copper(call, plan.payload(...))`, `send_in_batches` | Long lists sent in parts; an item that matched nothing is reported. |
-| `transfer_state(call, project)` | Whether Design > Import Changes would change the board: "No Differences" or a change order, which is closed again and never executed by this function. |
+| `place_copper(call, plan.payload(...))`, `send_in_batches` | Long lists sent in parts and counted: fewer placed than sent raises. A via row must name its net as `net`, a track row as `net_name`; the wrong key is placed without a net and without a word, so it is refused. |
+| `transfer_state(call, project)` | Whether Design > Import Changes would change the board: "No Differences" or a change order, which is closed again and never executed by this function. The menu is pressed by synthesised input, so the link must be opened with `allow_ui=True`; otherwise the state is `not_run`. |
 
 The offline checks stay the quick ones (`hwd netlist compare`, `hwd review board`); these are for what only
 Altium can say.
@@ -735,7 +736,7 @@ Client configuration formats change; check the client's own documentation if a s
 
 ## Verification status
 
-- 377 automated tests. 370 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
+- 380 automated tests. 373 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
   and use a stand-in for eda-agent, so they need no real project, no library, no network and no Altium
   (22 of them write a workbook and are skipped where `openpyxl` is missing; one writes through
   Windows' structured storage and is skipped where `pywin32` is missing); 7 run the readers against
@@ -764,8 +765,11 @@ Client configuration formats change; check the client's own documentation if a s
     0.03 mm.
   - offline patch: all 461 text records of the saved board are found and read; the write itself is tested on
     synthetic boards only.
-  - drawing through the bridge and the guarded live steps are tested against a bridge played by the tests. Their
-    requests are those of the first run; in this form they have not yet been run against Altium.
+  - the guarded live steps were used on that board for a rework (parts moved, four nets taken up and placed anew, a
+    save read back, the rule check, the state of the transfer): they worked, and the two faults the first live use
+    showed (a via placed without its net, a menu that needs synthesised input) are corrected and tested.
+  - drawing a sheet through the bridge is tested against a bridge played by the tests; its requests are those of
+    the first run, and in this form it has not yet been run against Altium.
 - Live link, with Altium Designer 26.7.1 and eda-agent 0.8.1, on a sixth real project that is not in
   the corpus: `altium crosscheck` found Altium and the readers in full agreement. Comment, footprint
   and library reference were equal for 116 of 116 components, 369 of 369 pin names were equal, and 330

@@ -32,6 +32,9 @@ class PlayedAltium:
         self.dialogs = list(dialogs or [])
         self.active = active or str(board)
         self.requests = []
+        self.vias_lost = 0
+        self.after_menu = ""
+        self.menu_refused = False
 
     def call(self, tool, arguments=None, timeout=120.0):
         self.requests.append((tool, arguments or {}))
@@ -46,6 +49,8 @@ class PlayedAltium:
                 self.on_save(self.board)
             return {"ran": True}
         if tool == "app_menu":
+            if self.menu_refused:
+                return {"ok": False, "reason": "UI automation is disabled"}
             self.dialogs = [{"title": self.after_menu}]
             return {"opened": True}
         if tool == "app_press_dialog_button":
@@ -54,6 +59,8 @@ class PlayedAltium:
         if tool == "pcb_run_drc":
             return [{"violation_count": 3, "report_stopped_at_limit": False, "drc_confirmed": True,
                      "report_rules": [{"rule": "Clearance Constraint", "violations": 2}, {"rule": "Un-Routed Net", "violations": 1}, {"rule": "Width", "violations": 0}]}]
+        if tool == "pcb_place_vias":
+            return {"placed": len(arguments["vias"]) - self.vias_lost, "failed": 0}
         return {"placed": len((arguments or {}).get("tracks", []))}
 
     def tools(self):
@@ -152,6 +159,11 @@ class ChecksTests(unittest.TestCase):
         payload = {"tracks": [{"x1": index} for index in range(600)], "vias": [{"x": 1}]}
         self.assertEqual(live_safe.place_copper(self.altium.call, payload), {"tracks": 600, "vias": 1})
         self.assertEqual([len(arguments.get("tracks", [])) for tool, arguments in self.altium.requests if tool == "pcb_place_tracks"], [250, 250, 100])
+        with self.assertRaises(ValueError):                                         # a via that names its net as a track does would be placed without one
+            live_safe.place_copper(self.altium.call, {"tracks": [], "vias": [{"x": 1, "net_name": "GND"}]})
+        self.altium.vias_lost = 1
+        with self.assertRaises(RuntimeError):                                       # fewer placed than sent is not passed over
+            live_safe.place_copper(self.altium.call, {"tracks": [], "vias": [{"x": 1, "net": "GND"}, {"x": 2, "net": "GND"}]})
 
     def test_the_state_of_the_transfer(self):
         self.altium.after_menu = "Comparator Results (No Differences)"
@@ -165,6 +177,9 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(state["state"], "changes")
         pressed = [arguments["button_caption"] for tool, arguments in self.altium.requests if tool == "app_press_dialog_button"]
         self.assertEqual(pressed, ["OK", "Close"])                                  # the change order is closed, never executed
+        self.altium.menu_refused = True                                             # a link without synthesised input cannot press a menu
+        state = live_safe.transfer_state(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing)
+        self.assertEqual((state["state"], state["reason"]), ("not_run", "UI automation is disabled"))
 
 
 if __name__ == "__main__":

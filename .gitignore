@@ -34,3 +34,8 @@ _private/
 __pycache__/
 *.pyc
 *.egg-info/
+
+# The bridge to Altium (eda-agent) is third-party software with its own repository and licence.
+# Its source is kept beside the notes on it, on the machine that uses it, and is not part of this repository:
+# 04_TOOLS/eda-agent/README.md says which version and how it is installed.
+04_TOOLS/eda-agent/source/

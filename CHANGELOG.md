@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.1 - 2026-12-11
+- First live use of the kits, on a rework of a finished board (parts moved off the conveyor sides, four nets taken
+  up and placed anew, corners chamfered, designators placed): what it showed is corrected here.
+  - `review board`: a slanted join that lies inside one pad and a short piece held at both ends are no longer
+    reported (21 such findings on that board were not faults); a track of no length is; a fiducial whose mark
+    reaches into the strip of a conveyor side is reported (`fiducial_parts`), since the rail hides it.
+  - `layout/place.py`: a placement as data: parts moved and turned on a copy of the board, with what their
+    footprints own, and the same moves for the bridge.
+  - `layout/plan.py`: a via row names its net as the via tool wants it; `live_safe.place_copper` refuses the wrong
+    key and counts what was placed; `live_safe.transfer_state` says when the menu could not be pressed.
+  - `04_TOOLS/eda-agent/README.md`: five more traps (net key of vias, taking up one net, designators turn with
+    their part, menus need synthesised input, the height of a component).
+- The engineer's instruction of the same day: the 5 mm of the conveyor sides is measured from the edge of the part
+  itself, and where he gave no number the choice by the standard is approved. `PCB.CONVEYOR_SIDES` is restated;
+  the defaults of the two-layer class (0.6 mm between neighbours, 1.3 mm from the other edges) are confirmed.
+- The bridge to Altium (eda-agent, third party) is placed beside its notes: `04_TOOLS/eda-agent/README.md` says
+  where its source is kept on a machine, which version the notes were written against, and how it is installed.
+
 ## 0.7.0 - 2026-12-11
 - The kits a design is made with are in the repository, generic and tested, so that a run starts from tools instead
   of writing them (`hwdesign` 0.5.0; 377 tests). What each does and how it was measured is in

@@ -53,6 +53,7 @@ DEFAULT_LIMITS = {
     "connectors": ["J*", "P*", "USB*", "CN*", "X*"],
     "no_designator": ["FID*", "TP*", "H*", "MH*", "LOGO*"],
     "no_body": ["FID*", "TP*", "H*", "MH*", "LOGO*"],
+    "fiducial_parts": ["FID*"],    # their marks must stay outside the strips of the conveyor sides
     "nested_parts": {},            # {"U3": ["U2", "R10"]}: parts laid inside another footprint on purpose
     "clearance_exceptions": {},    # {"U5": 0.15}: parts whose own pitch needs a smaller gap
     "net_currents": {},            # {"+5V": 1.5}: amperes, for the width of the tracks of a net
@@ -274,27 +275,41 @@ def _check_corners(board, limits, findings) -> dict:
     for via in board.vias:
         for side in ("top", "bottom"):
             landings[(side, via.net)].append(via.shape())
-    right, acute, off_angle, short = [], [], [], []
+    right, acute, off_angle, short, degenerate = [], [], [], [], []
     for (layer, net), tracks in by_net.items():
         side = "top" if layer == LAYER_TOP else "bottom"
         targets = landings.get((side, net), [])
 
-        def lands(point) -> bool:
+        def landing(point) -> List[int]:
             dot = Shape.circle(point, 0.002)
-            return any(target.box_gap(dot) == 0 and target.distance(dot) == 0 for target in targets)
+            return [index for index, target in enumerate(targets) if target.box_gap(dot) == 0 and target.distance(dot) == 0]
+
+        def lands(point) -> bool:
+            return bool(landing(point))
+
+        def hidden_in_a_pad(track) -> bool:
+            """Both ends on the copper of one pad or via: the piece lies inside it and is not seen on the board."""
+            return bool(set(landing(track.start)) & set(landing(track.end)))
+
+        def held(point, own) -> bool:
+            """Whether an end of a track touches a pad, a via or another track of its net."""
+            if lands(point):
+                return True
+            return any(other is not own and other.length() > 0.01 and geom2d.point_segment_distance(point, other.start, other.end) <= 0.005 for other in tracks)
 
         nodes: Dict[Tuple[float, float], List] = defaultdict(list)
         for track in tracks:
             length = track.length()
-            if length < 1e-6:
+            if length < 0.01:
+                degenerate.append((length, track, side))    # a point: nothing of it is copper, but it is litter in the data
                 continue
             for here, there in ((track.start, track.end), (track.end, track.start)):
                 nodes[(round(here[0], 3), round(here[1], 3))].append(((there[0] - here[0]) / length, (there[1] - here[1]) / length, track))
             angle = math.degrees(math.atan2(track.end[1] - track.start[1], track.end[0] - track.start[0])) % 45.0
-            if min(angle, 45.0 - angle) > 1.0 and not (lands(track.start) and lands(track.end) and length < 1.0):
+            if min(angle, 45.0 - angle) > 1.0 and not hidden_in_a_pad(track) and not (lands(track.start) and lands(track.end) and length < 1.0):
                 off_angle.append((length, track, side))
-            if length < limits["short_segment"] and not (lands(track.start) or lands(track.end)):
-                short.append((length, track, side))
+            if length < limits["short_segment"] and not (held(track.start, track) and held(track.end, track)):
+                short.append((length, track, side))      # a short piece is a jog when both ends are held, stray when one hangs free
         for point, arms in nodes.items():
             if len(arms) != 2 or lands(point):
                 continue
@@ -314,8 +329,10 @@ def _check_corners(board, limits, findings) -> dict:
         findings.add("off_angle", "warning", f"net {track.net}: segment of {length:.2f} mm that is neither straight nor at 45 degrees ({side} layer)",
                      at=track.start, measure=length, side=side)
     for length, track, side in sorted(short, key=lambda row: row[0])[:60]:
-        findings.add("short_segment", "warning", f"net {track.net}: stray segment of {length:.3f} mm ({side} layer)", at=track.start, measure=length, side=side)
-    return {"right_angle_corners": len(right), "acute_corners": len(acute), "off_angle_segments": len(off_angle), "short_segments": len(short)}
+        findings.add("short_segment", "warning", f"net {track.net}: stray segment of {length:.3f} mm with a free end ({side} layer)", at=track.start, measure=length, side=side)
+    for length, track, side in degenerate[:60]:
+        findings.add("short_segment", "warning", f"net {track.net}: track of no length ({side} layer): delete it", at=track.start, measure=length, side=side)
+    return {"right_angle_corners": len(right), "acute_corners": len(acute), "off_angle_segments": len(off_angle), "short_segments": len(short) + len(degenerate)}
 
 
 def _check_currents(board, limits, findings, notes) -> None:
@@ -576,19 +593,30 @@ def _check_rails(board, limits, findings, notes) -> None:
     """Machine assembly: the conveyor holds the board by two opposite sides, and no part may stand in those strips.
 
     The sides are those of the rectangle round the outline. Every part counts, connectors too; parts without a
-    body (fiducials, test points) do not. With no sides named, the review looks for a pair that is free.
+    body (test points) do not. A fiducial counts by the opening of its mark: the rail covers the strip, and a mark
+    under it cannot be seen by the machine (SMEMA: no nearer to the edge than the transport clearance plus the
+    clear area of the mark). With no sides named, the review looks for a pair that is free.
     """
     if len(board.outline) < 3:
         return
     left, bottom, right, top = geom2d.bounds(board.outline)
     nearest: Dict[str, List[Tuple[float, str]]] = {side: [] for side in SIDES}
+    marks: Dict[str, List[Tuple[float, str]]] = {side: [] for side in SIDES}
     for component in board.components:
         box = component.body_box()
-        if not box or _matches(component.designator, limits["no_body"]):
+        if not box:
             continue
+        if _matches(component.designator, limits["fiducial_parts"]) and component.pads:
+            openings = [pad.shape(component.side, grow=pad.mask_expansion if pad.mask_expansion > 0 else limits["mask_expansion"]).box for pad in component.pads]
+            box = (min(b[0] for b in openings), min(b[1] for b in openings), max(b[2] for b in openings), max(b[3] for b in openings))
+            target = marks
+        elif _matches(component.designator, limits["no_body"]):
+            continue
+        else:
+            target = nearest
         distances = {"left": box[0] - left, "right": right - box[2], "bottom": box[1] - bottom, "top": top - box[3]}
         for side, distance in distances.items():
-            nearest[side].append((distance, component.designator))
+            target[side].append((distance, component.designator))
     for side in SIDES:
         nearest[side].sort(key=lambda row: row[0])
     notes["free_strip_by_side"] = {
@@ -609,6 +637,10 @@ def _check_rails(board, limits, findings, notes) -> None:
                 findings.add("conveyor_side", "error", f"{name} reaches to {distance:.2f} mm from the {side} edge; the conveyor sides keep {margin:g} mm free of parts", measure=distance)
             if len(rows) > 25:
                 findings.add("conveyor_side", "note", f"{len(rows) - 25} more parts in the {side} strip")
+            for distance, name in sorted(marks[side]):
+                if distance < margin - 1e-4:
+                    findings.add("conveyor_side", "error", f"fiducial {name}: the opening of its mark reaches to {distance:.2f} mm from the {side} edge; "
+                                 f"the rail of the conveyor covers {margin:g} mm there and hides it", measure=distance)
         return
     free_pairs = [pair for pair in OPPOSITE_PAIRS if not offenders(pair[0]) and not offenders(pair[1])]
     if free_pairs:

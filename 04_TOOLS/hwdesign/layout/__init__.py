@@ -1,6 +1,7 @@
 """Planning the copper and the silkscreen of a board before they are drawn.
 
     board = pcbgeom.read_board("saved.PcbDoc")                 # parts placed
+    board = place.moved(board, {"D3": {"y": 32.0, "rotation": 90}})   # a placement tried as data first
     router = world.build(board, clearance=0.254, default_width=0.254, widths={"+5V": 1.0})
     router.route_net("SDA")                                    # searched
     router.draw("+5V", TOP, Pen(10, 20).go("E", x=18).go("NE", y=24).points, 1.0)   # drawn by the designer
