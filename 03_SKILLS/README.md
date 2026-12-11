@@ -2,6 +2,10 @@
 
 Native skills define the repository's intended engineering workflow. External skills are retained under `EXTERNAL/` with attribution and must be reviewed for compatibility before use.
 
+## The design run
+
+How a design goes from the engineer's "start" to a reviewed board, which decisions are closed before it, and that outputs are chosen only at the end: `01_CORE/design_process.md`. The skills below are the stages of that run.
+
 ## Native lifecycle workflow
 
 | Stage | Skill | Main controlled output |
@@ -17,6 +21,9 @@ Native skills define the repository's intended engineering workflow. External sk
 
 ## Cross-cutting skills
 - Agent orchestration: `agent_orchestration/SKILL.md`
+- Style learning from approved projects: `09_style_learning/SKILL.md`
+- Designing from the engineer's design memory: `10_design_from_memory/SKILL.md`
+- Senior review of a finished design, by its own designer in the role of a critic: `11_senior_review/SKILL.md`
 - Automotive hardware: `automotive_hardware/SKILL.md`
 - Industrial hardware: `industrial_hardware/SKILL.md`
 

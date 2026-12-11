@@ -1,0 +1,811 @@
+"""A senior designer's look at a finished board, as far as it can be measured from the saved file.
+
+``review(path, limits)`` reads a .PcbDoc as it was saved (no Altium needed) and looks for what a reviewer looks
+for after the design-rule check has passed: vias in or against pads, tracks between the pads of a small part,
+corners and stray segments, parts too close to each other or to the edge, text over pads, a designator that reads
+as another part's, a pin name that stands at the wrong pin, missing 3D bodies, fiducials and test points, parts
+too tall for their place, copper under a screw head, a supply track too narrow for its current.
+
+The limits are the engineer's, not the factory's: they come from the design brief of the project (``brief.py``),
+else from ``DEFAULT_LIMITS``. A finding is a place to look at, with its measure; whether it is a fault is decided
+by the reviewer, who either corrects it or accepts it with a reason. Lengths are millimetres from the board origin.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import math
+import re
+from collections import Counter, defaultdict
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from . import geom2d
+from .altium import pcbgeom
+from .altium.pcbdoc import LAYER_BOTTOM, LAYER_MULTI, LAYER_TOP, read_property_records
+from .altium.records import dimension_to_mm
+from .cfb import CompoundFile
+from .geom2d import Grid, Shape
+
+DEFAULT_LIMITS = {
+    "clearance_min": 0.2,          # copper of different nets
+    "track_width_min": 0.2,
+    "via_hole_min": 0.3,
+    "via_to_pad_min": 0.2,         # via copper to the copper of a soldered pad
+    "part_gap_min": 0.25,          # pad copper of one part to pad copper of the next
+    "edge_part_min": 0.5,          # pad copper to the board edge, parts that are not edge parts
+    "edge_copper_min": 0.3,        # tracks and vias to the board edge
+    "rail_margin": 0.0,            # machine assembly: strip along two opposite sides that the conveyor holds, free of parts (5 mm is usual)
+    "rail_sides": [],              # ["left", "right"] or ["bottom", "top"]; empty with a margin set: any opposite pair will do
+    "silk_height_min": 0.7,
+    "silk_stroke_min": 0.12,
+    "silk_to_pad_min": 0.1,        # printed text to the solder mask opening of a pad
+    "silk_to_silk_min": 0.1,
+    "mask_expansion": 0.05,
+    "designator_reach_max": 4.0,   # a designator this far from its own part is not read as its name
+    "legend_reach": 4.5,           # a pin name is looked for within this distance of a pad
+    "silk_tolerance": 0.03,        # text boxes are slightly larger than the ink
+    "short_segment": 0.2,
+    "fiducials_min": 3,
+    "assembly_sides": ["top", "bottom"],
+    "smallest_passive": "",        # "0603": anything smaller among R, C, L is reported
+    "edge_parts": ["J*", "P*", "USB*", "CN*", "X*", "SW*", "BT*", "ANT*"],
+    "connectors": ["J*", "P*", "USB*", "CN*", "X*"],
+    "no_designator": ["FID*", "TP*", "H*", "MH*", "LOGO*"],
+    "no_body": ["FID*", "TP*", "H*", "MH*", "LOGO*"],
+    "nested_parts": {},            # {"U3": ["U2", "R10"]}: parts laid inside another footprint on purpose
+    "clearance_exceptions": {},    # {"U5": 0.15}: parts whose own pitch needs a smaller gap
+    "net_currents": {},            # {"+5V": 1.5}: amperes, for the width of the tracks of a net
+    "copper_oz": 1.0,
+    "temperature_rise": 10.0,
+    "height_zones": [],            # [{"name": "under the lid", "box": [x1, y1, x2, y2], "max_height": 12.0}]
+    "testpoint_nets": [],
+    "screw_head_factor": 1.9,      # head diameter of a mounting screw as a multiple of its hole
+    "mounting_hole_min": 2.5,
+}
+
+CHIP_SIZES = ["01005", "0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512"]
+
+# what a printed pin name says about the net of the pad it stands at
+LEGENDS: List[Tuple[Tuple[str, ...], str]] = [
+    (("GND", "0V", "G"), r"GND|^0V$|VSS"),
+    (("3.3V", "3V3", "+3.3V", "+3V3", "3.3"), r"3\.3V|3V3"),
+    (("5V", "+5V"), r"(?<![\d.])5V|VUSB|VBUS"),
+    (("12V", "+12V"), r"(?<![\d.])12V"),
+    (("24V", "+24V"), r"(?<![\d.])24V"),
+    (("VIN", "VIN+"), r"VIN"),
+    (("SDA",), r"SDA"),
+    (("SCL",), r"SCL"),
+    (("SCK", "CLK"), r"SCK|CLK"),
+    (("MOSI",), r"MOSI"),
+    (("MISO",), r"MISO"),
+    (("TX", "TXD"), r"TX"),
+    (("RX", "RXD"), r"RX"),
+    (("D+", "DP"), r"D\+|DP$|_P$"),
+    (("D-", "DM", "DN"), r"D-|DM$|DN$|_N$"),
+    (("A", "RS485A"), r"485_?A|_A$|^A$"),
+    (("B", "RS485B"), r"485_?B|_B$|^B$"),
+]
+
+
+def _matches(name: str, patterns: Iterable[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name.upper(), pattern.upper()) for pattern in patterns)
+
+
+def _point(x: float, y: float) -> List[float]:
+    return [round(x, 3), round(y, 3)]
+
+
+class _Findings:
+    def __init__(self) -> None:
+        self.items: List[dict] = []
+
+    def add(self, check: str, severity: str, message: str, at=None, measure: Optional[float] = None, **more) -> None:
+        finding = {"check": check, "severity": severity, "message": message}
+        if at is not None:
+            finding["at"] = _point(*at)
+        if measure is not None:
+            finding["measure"] = round(measure, 3)
+        finding.update(more)
+        self.items.append(finding)
+
+
+def required_track_width(current: float, copper_oz: float = 1.0, temperature_rise: float = 10.0) -> float:
+    """Width in mm of an outer-layer track for a current, after IPC-2221 (I = 0.048 dT^0.44 A^0.725, A in mil^2)."""
+    area = (current / (0.048 * temperature_rise**0.44)) ** (1.0 / 0.725)
+    return area / (1.378 * copper_oz) * 0.0254
+
+
+def rule_exceptions(path) -> Dict[str, float]:
+    """Parts for which the board's own clearance rules allow a smaller gap: {designator: gap in mm}."""
+    exceptions: Dict[str, float] = {}
+    try:
+        records = read_property_records(CompoundFile(path).read_or_empty("Rules6/Data"), prefix_bytes=2)
+    except Exception:  # noqa: BLE001 - the rules are a help here, not a requirement
+        return exceptions
+    for record in records:
+        if record.get("RULEKIND") != "Clearance" or record.get("ENABLED", "TRUE").upper() == "FALSE":
+            continue
+        scope = record.get("SCOPE1EXPRESSION", "")
+        parts = re.findall(r"InComponent\('([^']+)'\)", scope)
+        if not parts or re.sub(r"InComponent\('[^']+'\)|\bOr\b|[()\s]", "", scope):
+            continue
+        gap = dimension_to_mm(record.get("GAP"), 4)
+        if gap:
+            for part in parts:
+                exceptions[part] = min(gap, exceptions.get(part, gap))
+    return exceptions
+
+
+# --------------------------------------------------------------------------- copper
+
+
+def _copper(board: pcbgeom.Board, side: str) -> List[Tuple[Shape, dict]]:
+    layer = LAYER_TOP if side == "top" else LAYER_BOTTOM
+    items: List[Tuple[Shape, dict]] = []
+    for pad in board.pads:
+        if pad.on_side(side):
+            items.append((pad.shape(side), {"kind": "pad", "net": pad.net, "owner": pad.owner, "name": f"{pad.owner or 'free pad'}.{pad.name}", "pad": pad}))
+    for track in board.tracks:
+        if track.layer == layer and not track.keepout and not track.in_polygon:
+            owner = board.components[track.component].designator if track.component >= 0 else ""
+            items.append((track.shape(), {"kind": "track", "net": track.net, "owner": owner, "name": f"track {track.net or '(no net)'}", "track": track}))
+    for via in board.vias:
+        items.append((via.shape(), {"kind": "via", "net": via.net, "owner": "", "name": f"via {via.net or '(no net)'}", "via": via}))
+    return items
+
+
+def _check_sizes(board, limits, findings) -> None:
+    small = Counter()
+    for via in board.vias:
+        if via.hole < limits["via_hole_min"] - 1e-6:
+            small[(via.hole, via.diameter)] += 1
+    for (hole, diameter), count in sorted(small.items()):
+        findings.add("via_hole", "error", f"{count} via(s) with a {hole:g} mm hole ({diameter:g} mm pad): smaller than {limits['via_hole_min']:g} mm", measure=hole, count=count)
+    narrow: Dict[Tuple[str, float], List] = defaultdict(list)
+    for track in board.tracks:
+        if track.layer in (LAYER_TOP, LAYER_BOTTOM) and track.component < 0 and not track.in_polygon and not track.keepout:
+            if track.width < limits["track_width_min"] - 1e-6:
+                narrow[(track.net, track.width)].append(track)
+    for (net, width), tracks in sorted(narrow.items()):
+        findings.add("track_width", "error", f"net {net or '(no net)'}: {len(tracks)} track(s) {width:g} mm wide, below {limits['track_width_min']:g} mm",
+                     at=tracks[0].start, measure=width, count=len(tracks))
+
+
+def _check_clearance(board, limits, exceptions, findings) -> None:
+    limit = limits["clearance_min"]
+    seen = set()
+    for side in ("top", "bottom"):
+        items = _copper(board, side)
+        grid = Grid(2.0)
+        for shape, item in items:
+            grid.add(shape, item)
+        for index, (shape, item) in enumerate(items):
+            for other_index in grid.near(shape, limit):
+                if other_index <= index:
+                    continue
+                other_shape, other = items[other_index]
+                if item["net"] and item["net"] == other["net"]:
+                    continue
+                if item["kind"] == "pad" and other["kind"] == "pad" and item["owner"] == other["owner"]:
+                    continue
+                if item["owner"] and item["owner"] == other["owner"] and "track" in (item["kind"], other["kind"]):
+                    continue    # copper drawn inside a footprint against its own pads
+                allowed = limit
+                for owner in (item["owner"], other["owner"]):
+                    if owner in exceptions:
+                        allowed = min(allowed, exceptions[owner])
+                gap = shape.distance(other_shape)
+                if gap >= allowed - 1e-4:
+                    continue
+                if item["kind"] == "via" and other["kind"] == "via":
+                    key = ("via", item["via"].x, item["via"].y, other["via"].x, other["via"].y)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                centre = shape.centre()
+                findings.add("clearance", "error", f"{item['name']} to {other['name']} on the {side} layer: {gap:.3f} mm, below {allowed:g} mm",
+                             at=centre, measure=gap, side=side)
+
+
+def _check_vias_at_pads(board, limits, findings) -> None:
+    limit = limits["via_to_pad_min"]
+    for side in ("top", "bottom"):
+        grid = Grid(2.0)
+        pads = [pad for pad in board.pads if pad.on_side(side) and pad.hole <= 0]
+        for pad in pads:
+            grid.add(pad.shape(side), pad)
+        for via in board.vias:
+            shape = via.shape()
+            for index in grid.near(shape, limit):
+                pad_shape, pad = grid.items[index]
+                gap = shape.distance(pad_shape)
+                if gap >= limit - 1e-4:
+                    continue
+                where = "inside" if gap == 0 and pad_shape.distance(Shape.circle((via.x, via.y), 0.01)) == 0 else ("touching" if gap == 0 else f"{gap:.3f} mm from")
+                findings.add("via_at_pad", "error", f"via {via.net or '(no net)'} is {where} pad {pad.owner}.{pad.name} ({pad.net or 'no net'}) on the {side} side; wanted {limit:g} mm",
+                             at=(via.x, via.y), measure=gap, side=side)
+
+
+def _check_between_pads(board, findings) -> None:
+    for component in board.components:
+        pads = [pad for pad in component.pads if pad.hole <= 0 and pad.on_side(component.side)]
+        if len(component.pads) != 2 or len(pads) != 2:
+            continue
+        first, second = pads
+        distance = math.hypot(second.x - first.x, second.y - first.y)
+        if distance < 0.3:
+            continue
+        ux, uy = (second.x - first.x) / distance, (second.y - first.y) / distance
+        first_box, second_box = first.shape(component.side).box, second.shape(component.side).box
+        # half extent of each pad along the axis between them, and the smaller extent across it
+        along = [abs(ux) * (box[2] - box[0]) / 2 + abs(uy) * (box[3] - box[1]) / 2 for box in (first_box, second_box)]
+        across = min(abs(uy) * (box[2] - box[0]) + abs(ux) * (box[3] - box[1]) for box in (first_box, second_box))
+        gap = distance - along[0] - along[1]
+        if gap <= 0.05:
+            continue
+        start = (first.x + ux * (along[0] + 0.02), first.y + uy * (along[0] + 0.02))
+        end = (second.x - ux * (along[1] + 0.02), second.y - uy * (along[1] + 0.02))
+        corridor = Shape.track(start, end, max(across * 0.6, 0.05))
+        layer = LAYER_TOP if component.side == "top" else LAYER_BOTTOM
+        for track in board.tracks:
+            if track.layer != layer or track.component >= 0 or track.in_polygon or track.keepout:
+                continue
+            if track.net and track.net in (first.net, second.net):
+                continue
+            shape = track.shape()
+            if shape.box_gap(corridor) > 0 or shape.distance(corridor) > 0:
+                continue
+            findings.add("track_between_pads", "error", f"track {track.net or '(no net)'} runs between the pads of {component.designator} ({component.footprint})",
+                         at=((start[0] + end[0]) / 2, (start[1] + end[1]) / 2))
+            break
+
+
+def _check_corners(board, limits, findings) -> dict:
+    by_net: Dict[Tuple[int, str], List] = defaultdict(list)
+    for track in board.tracks:
+        if track.layer in (LAYER_TOP, LAYER_BOTTOM) and track.component < 0 and not track.in_polygon and not track.keepout and track.net:
+            by_net[(track.layer, track.net)].append(track)
+    landings: Dict[Tuple[str, str], List[Shape]] = defaultdict(list)
+    for pad in board.pads:
+        for side in ("top", "bottom"):
+            if pad.on_side(side):
+                landings[(side, pad.net)].append(pad.shape(side))
+    for via in board.vias:
+        for side in ("top", "bottom"):
+            landings[(side, via.net)].append(via.shape())
+    right, acute, off_angle, short = [], [], [], []
+    for (layer, net), tracks in by_net.items():
+        side = "top" if layer == LAYER_TOP else "bottom"
+        targets = landings.get((side, net), [])
+
+        def lands(point) -> bool:
+            dot = Shape.circle(point, 0.002)
+            return any(target.box_gap(dot) == 0 and target.distance(dot) == 0 for target in targets)
+
+        nodes: Dict[Tuple[float, float], List] = defaultdict(list)
+        for track in tracks:
+            length = track.length()
+            if length < 1e-6:
+                continue
+            for here, there in ((track.start, track.end), (track.end, track.start)):
+                nodes[(round(here[0], 3), round(here[1], 3))].append(((there[0] - here[0]) / length, (there[1] - here[1]) / length, track))
+            angle = math.degrees(math.atan2(track.end[1] - track.start[1], track.end[0] - track.start[0])) % 45.0
+            if min(angle, 45.0 - angle) > 1.0 and not (lands(track.start) and lands(track.end) and length < 1.0):
+                off_angle.append((length, track, side))
+            if length < limits["short_segment"] and not (lands(track.start) or lands(track.end)):
+                short.append((length, track, side))
+        for point, arms in nodes.items():
+            if len(arms) != 2 or lands(point):
+                continue
+            cosine = max(-1.0, min(1.0, arms[0][0] * arms[1][0] + arms[0][1] * arms[1][1]))
+            angle = math.degrees(math.acos(cosine))
+            if angle < 89.0:
+                acute.append((angle, point, net, side))
+            elif angle < 91.0:
+                right.append((angle, point, net, side))
+    for angle, point, net, side in sorted(acute, key=lambda row: row[0])[:40]:
+        findings.add("corner", "error", f"net {net}: corner of {angle:.0f} degrees on the {side} layer (sharper than a right angle)", at=point, measure=angle, side=side)
+    if len(acute) > 40:
+        findings.add("corner", "note", f"{len(acute) - 40} more acute corners not listed")
+    for angle, point, net, side in right[:60]:
+        findings.add("corner", "warning", f"net {net}: right-angle corner on the {side} layer", at=point, measure=angle, side=side)
+    for length, track, side in sorted(off_angle, key=lambda row: -row[0])[:60]:
+        findings.add("off_angle", "warning", f"net {track.net}: segment of {length:.2f} mm that is neither straight nor at 45 degrees ({side} layer)",
+                     at=track.start, measure=length, side=side)
+    for length, track, side in sorted(short, key=lambda row: row[0])[:60]:
+        findings.add("short_segment", "warning", f"net {track.net}: stray segment of {length:.3f} mm ({side} layer)", at=track.start, measure=length, side=side)
+    return {"right_angle_corners": len(right), "acute_corners": len(acute), "off_angle_segments": len(off_angle), "short_segments": len(short)}
+
+
+def _check_currents(board, limits, findings, notes) -> None:
+    table = []
+    for net, current in sorted(limits["net_currents"].items()):
+        tracks = [t for t in board.tracks if t.net == net and t.layer in (LAYER_TOP, LAYER_BOTTOM) and t.component < 0 and not t.in_polygon and not t.keepout]
+        needed = required_track_width(float(current), limits["copper_oz"], limits["temperature_rise"])
+        if not tracks:
+            table.append({"net": net, "current_a": current, "needed_mm": round(needed, 3), "narrowest_mm": None})
+            continue
+        narrowest = min(track.width for track in tracks)
+        thin = [track for track in tracks if track.width < needed * 0.98]
+        table.append({"net": net, "current_a": current, "needed_mm": round(needed, 3), "narrowest_mm": narrowest,
+                      "length_below_mm": round(sum(track.length() for track in thin), 2)})
+        if thin:
+            worst = min(thin, key=lambda track: track.width)
+            findings.add("track_current", "warning", f"net {net} carries {current:g} A and needs {needed:.2f} mm (IPC-2221, {limits['copper_oz']:g} oz, +{limits['temperature_rise']:g} K): "
+                         f"{len(thin)} segment(s), {sum(t.length() for t in thin):.1f} mm long, are narrower (narrowest {narrowest:g} mm): see whether they carry the whole current",
+                         at=worst.start, measure=narrowest)
+    if table:
+        notes["net_currents"] = table
+
+
+# --------------------------------------------------------------------------- parts
+
+
+def _pad_shapes(component, side=None) -> List[Shape]:
+    side = side or component.side
+    return [pad.shape(side) for pad in component.pads if pad.on_side(side)]
+
+
+def _nested(board, limits) -> Dict[str, set]:
+    """Parts that lie inside the footprint of another part: named in the limits or found by their place."""
+    nested: Dict[str, set] = defaultdict(set)
+    for host, guests in limits["nested_parts"].items():
+        nested[host].update(guests)
+    boxes = {c.designator: c.pad_box() for c in board.components}
+    for host in board.components:
+        host_box = boxes.get(host.designator)
+        if not host_box or len(host.pads) < 4:
+            continue
+        for guest in board.components:
+            guest_box = boxes.get(guest.designator)
+            if guest is host or not guest_box or guest.side != host.side:
+                continue
+            if host_box[0] <= guest_box[0] and host_box[1] <= guest_box[1] and host_box[2] >= guest_box[2] and host_box[3] >= guest_box[3]:
+                if (host_box[2] - host_box[0]) * (host_box[3] - host_box[1]) > 2.0 * max((guest_box[2] - guest_box[0]) * (guest_box[3] - guest_box[1]), 0.01):
+                    nested[host.designator].add(guest.designator)
+    return nested
+
+
+def _check_parts(board, limits, findings, notes) -> None:
+    nested = _nested(board, limits)
+    if nested:
+        notes["parts_inside_another_footprint"] = {host: sorted(guests) for host, guests in sorted(nested.items())}
+
+    def together(first: str, second: str) -> bool:
+        # a part and the footprint it lies in are alternates; the parts inside keep their gaps to each other
+        return second in nested.get(first, ()) or first in nested.get(second, ())
+
+    limit = limits["part_gap_min"]
+    gaps = []
+    for side in ("top", "bottom"):
+        grid = Grid(4.0)
+        parts = []
+        for component in board.components:
+            box = component.pad_box() if component.side == side else None
+            if box:
+                grid.add(Shape(polygon=[(box[0], box[1]), (box[2], box[1]), (box[2], box[3]), (box[0], box[3])]), component)
+                parts.append(component)
+        for index, (shape, component) in enumerate(grid.items):
+            for other_index in grid.near(shape, max(limit, 1.0)):
+                if other_index <= index:
+                    continue
+                other = grid.items[other_index][1]
+                if together(component.designator, other.designator):
+                    continue
+                gap = min(a.distance(b) for a in _pad_shapes(component) for b in _pad_shapes(other))
+                gaps.append((gap, component.designator, other.designator, side, shape.centre()))
+    gaps.sort(key=lambda row: row[0])
+    notes["tightest_part_gaps"] = [{"parts": [first, second], "gap_mm": round(gap, 3)} for gap, first, second, _side, _at in gaps[:8]]
+    for gap, first, second, side, at in gaps:
+        if gap >= limit - 1e-4:
+            break
+        findings.add("part_gap", "error", f"{first} and {second}: {gap:.3f} mm between their pads, below {limit:g} mm", at=at, measure=gap, side=side)
+
+    for component in board.components:
+        if component.side not in limits["assembly_sides"]:
+            findings.add("assembly_side", "error", f"{component.designator} is on the {component.side} side; parts are to be on {' and '.join(limits['assembly_sides'])} only", at=(component.x, component.y))
+        if limits["smallest_passive"] and re.match(r"^(R|C|L|FB)\d", component.designator):
+            sizes = [size for size in CHIP_SIZES if re.search(rf"(?<!\d){size}(?!\d)", component.footprint)]
+            if sizes and limits["smallest_passive"] in CHIP_SIZES and CHIP_SIZES.index(sizes[0]) < CHIP_SIZES.index(limits["smallest_passive"]):
+                findings.add("package_size", "error", f"{component.designator} is a {sizes[0]} part; the smallest wanted is {limits['smallest_passive']}", at=(component.x, component.y))
+        if not component.has_body and not _matches(component.designator, limits["no_body"]):
+            findings.add("no_3d_body", "warning", f"{component.designator} ({component.footprint}) has no 3D body", at=(component.x, component.y))
+
+    fiducials = [c for c in board.components if c.designator.upper().startswith(("FID", "FD")) or "FIDUCIAL" in c.footprint.upper()]
+    notes["fiducials"] = len(fiducials)
+    if limits["fiducials_min"] and len(fiducials) < limits["fiducials_min"]:
+        findings.add("fiducials", "warning", f"{len(fiducials)} fiducial(s) on the board; {limits['fiducials_min']} are wanted for machine assembly")
+    for net in limits["testpoint_nets"]:
+        if not any(pad.net == net and pad.owner.upper().startswith("TP") for pad in board.pads):
+            findings.add("test_point", "warning", f"no test point on net {net}")
+
+
+def _check_edges(board, limits, findings, notes) -> None:
+    if len(board.outline) < 3:
+        findings.add("outline", "error", "the board has no outline that could be read")
+        return
+    paths = [board.outline] + list(board.cutouts)
+    box = geom2d.bounds(board.outline)
+
+    def edge_distance(shape: Shape) -> float:
+        # a shape well inside the bounding box of a rectangular board is far from the edge: skip the exact work
+        return min(shape.distance_to_path(path) for path in paths)
+
+    def inside(point) -> bool:
+        return geom2d.contains(board.outline, point) and not any(geom2d.contains(cutout, point) for cutout in board.cutouts)
+
+    nearest = []
+    for component in board.components:
+        shapes = _pad_shapes(component)
+        if not shapes:
+            continue
+        if not all(inside(shape.centre()) for shape in shapes):
+            findings.add("outside_board", "error", f"{component.designator} has a pad outside the board outline or inside a cut-out", at=(component.x, component.y))
+            continue
+        if _matches(component.designator, limits["edge_parts"]):
+            continue
+        distance = min(edge_distance(shape) for shape in shapes)
+        nearest.append((distance, component.designator))
+        if distance < limits["edge_part_min"] - 1e-4:
+            findings.add("part_at_edge", "error", f"{component.designator}: pad {distance:.2f} mm from the board edge, below {limits['edge_part_min']:g} mm", at=(component.x, component.y), measure=distance)
+    nearest.sort(key=lambda row: row[0])
+    notes["parts_nearest_the_edge"] = [{"part": name, "distance_mm": round(distance, 2)} for distance, name in nearest[:6]]
+    limit = limits["edge_copper_min"]
+    margin = limit + 0.01
+    close = []
+    for track in board.tracks:
+        if track.layer in (LAYER_TOP, LAYER_BOTTOM) and track.component < 0 and not track.in_polygon and not track.keepout:
+            shape = track.shape()
+            if _near_any_edge(shape, paths, box, margin):
+                distance = edge_distance(shape)
+                if distance < limit - 1e-4:
+                    close.append((distance, f"track {track.net or '(no net)'}", shape.centre()))
+    for via in board.vias:
+        shape = via.shape()
+        if _near_any_edge(shape, paths, box, margin):
+            distance = edge_distance(shape)
+            if distance < limit - 1e-4:
+                close.append((distance, f"via {via.net or '(no net)'}", (via.x, via.y)))
+    for distance, name, at in sorted(close, key=lambda row: row[0])[:40]:
+        findings.add("copper_at_edge", "error", f"{name}: {distance:.2f} mm from the board edge, below {limit:g} mm", at=at, measure=distance)
+
+
+SIDES = ("left", "right", "bottom", "top")
+OPPOSITE_PAIRS = (("left", "right"), ("bottom", "top"))
+
+
+def _check_rails(board, limits, findings, notes) -> None:
+    """Machine assembly: the conveyor holds the board by two opposite sides, and no part may stand in those strips.
+
+    The sides are those of the rectangle round the outline. Every part counts, connectors too; parts without a
+    body (fiducials, test points) do not. With no sides named, the review looks for a pair that is free.
+    """
+    if len(board.outline) < 3:
+        return
+    left, bottom, right, top = geom2d.bounds(board.outline)
+    nearest: Dict[str, List[Tuple[float, str]]] = {side: [] for side in SIDES}
+    for component in board.components:
+        box = component.body_box()
+        if not box or _matches(component.designator, limits["no_body"]):
+            continue
+        distances = {"left": box[0] - left, "right": right - box[2], "bottom": box[1] - bottom, "top": top - box[3]}
+        for side, distance in distances.items():
+            nearest[side].append((distance, component.designator))
+    for side in SIDES:
+        nearest[side].sort(key=lambda row: row[0])
+    notes["free_strip_by_side"] = {
+        side: {"mm": round(rows[0][0], 2), "nearest_part": rows[0][1]} for side, rows in nearest.items() if rows
+    }
+    margin = float(limits["rail_margin"] or 0.0)
+    if margin <= 0:
+        return
+
+    def offenders(side: str) -> List[Tuple[float, str]]:
+        return [row for row in nearest[side] if row[0] < margin - 1e-4]
+
+    wanted = [side for side in limits["rail_sides"] if side in SIDES]
+    if wanted:
+        for side in wanted:
+            rows = offenders(side)
+            for distance, name in rows[:25]:
+                findings.add("conveyor_side", "error", f"{name} reaches to {distance:.2f} mm from the {side} edge; the conveyor sides keep {margin:g} mm free of parts", measure=distance)
+            if len(rows) > 25:
+                findings.add("conveyor_side", "note", f"{len(rows) - 25} more parts in the {side} strip")
+        return
+    free_pairs = [pair for pair in OPPOSITE_PAIRS if not offenders(pair[0]) and not offenders(pair[1])]
+    if free_pairs:
+        notes["conveyor_sides_possible"] = [list(pair) for pair in free_pairs]
+        return
+    best = min(OPPOSITE_PAIRS, key=lambda pair: len(offenders(pair[0])) + len(offenders(pair[1])))
+    summary = ", ".join(f"{side} {nearest[side][0][0]:.1f} mm ({nearest[side][0][1]})" for side in SIDES if nearest[side])
+    findings.add("conveyor_side", "error", f"no two opposite sides keep {margin:g} mm free of parts for the conveyor: {summary}. "
+                 f"Nearest to a free pair: {best[0]} and {best[1]} ({len(offenders(best[0])) + len(offenders(best[1]))} parts in the strips); "
+                 f"otherwise the panel needs rails", measure=min(nearest[best[0]][0][0], nearest[best[1]][0][0]) if nearest[best[0]] and nearest[best[1]] else None)
+
+
+def _near_any_edge(shape: Shape, paths, box, margin: float) -> bool:
+    """False only when the shape is surely further than ``margin`` from every edge (cheap test on boxes)."""
+    for path in paths:
+        path_box = box if path is paths[0] else geom2d.bounds(path)
+        if path is paths[0]:
+            # inside the outline: near when close to the bounding box side, or when the outline is not a rectangle
+            if len(path) > 5:
+                return True
+            if shape.box[0] - path_box[0] < margin or path_box[2] - shape.box[2] < margin or shape.box[1] - path_box[1] < margin or path_box[3] - shape.box[3] < margin:
+                return True
+        else:
+            if not (shape.box[2] < path_box[0] - margin or shape.box[0] > path_box[2] + margin or shape.box[3] < path_box[1] - margin or shape.box[1] > path_box[3] + margin):
+                return True
+    return False
+
+
+def _check_mechanics(board, limits, findings, notes) -> None:
+    for zone in limits["height_zones"]:
+        x1, y1, x2, y2 = zone["box"]
+        for component in board.components:
+            if x1 <= component.x <= x2 and y1 <= component.y <= y2 and component.height > float(zone["max_height"]) + 1e-6:
+                findings.add("height", "error", f"{component.designator} is {component.height:g} mm tall in the zone '{zone.get('name', '')}' (at most {zone['max_height']:g} mm)",
+                             at=(component.x, component.y), measure=component.height)
+    unknown = [c.designator for c in board.components if c.height <= 0 and not _matches(c.designator, limits["no_body"])]
+    if unknown:
+        notes["parts_without_a_height"] = unknown[:40]
+    tallest = sorted(((c.height, c.designator) for c in board.components if c.height > 0), reverse=True)[:6]
+    notes["tallest_parts"] = [{"part": name, "height_mm": height} for height, name in tallest]
+
+    holes = [pad for pad in board.pads if pad.hole >= limits["mounting_hole_min"] and (not pad.net or not pad.plated) and len(board.components[pad.component].pads if pad.component >= 0 else [pad]) <= 2]
+    notes["mounting_holes"] = [{"at": _point(pad.x, pad.y), "hole_mm": pad.hole} for pad in holes]
+    for hole in holes:
+        head = Shape.circle((hole.x, hole.y), hole.hole * limits["screw_head_factor"])
+        offenders = set()
+        for pad in board.pads:
+            if pad is hole or (pad.component >= 0 and pad.component == hole.component):
+                continue
+            for side in ("top", "bottom"):
+                if pad.on_side(side) and head.box_gap(pad.shape(side)) == 0 and head.distance(pad.shape(side)) == 0:
+                    offenders.add(pad.owner or "a free pad")
+        for track in board.tracks:
+            if track.layer in (LAYER_TOP, LAYER_BOTTOM) and track.component < 0 and not track.in_polygon and not track.keepout and track.net:
+                shape = track.shape()
+                if head.box_gap(shape) == 0 and head.distance(shape) == 0:
+                    offenders.add(f"a track of {track.net}")
+        for via in board.vias:
+            if head.distance(via.shape()) == 0:
+                offenders.add(f"a via of {via.net or 'no net'}")
+        if offenders:
+            findings.add("screw_head", "error", f"under the head of the screw in the {hole.hole:g} mm hole ({hole.hole * limits['screw_head_factor']:.1f} mm across): {', '.join(sorted(offenders)[:6])}",
+                         at=(hole.x, hole.y))
+
+
+# --------------------------------------------------------------------------- silkscreen
+
+
+def _overlay(side: str) -> int:
+    return pcbgeom.LAYER_TOP_OVERLAY if side == "top" else pcbgeom.LAYER_BOTTOM_OVERLAY
+
+
+def _printed_texts(board) -> List[pcbgeom.Text]:
+    printed = []
+    for text in board.texts:
+        if text.layer not in (pcbgeom.LAYER_TOP_OVERLAY, pcbgeom.LAYER_BOTTOM_OVERLAY) or not text.content.strip():
+            continue
+        if text.component >= 0:
+            component = board.components[text.component]
+            if text.is_designator and not component.designator_shown:
+                continue
+            if text.is_comment and not component.comment_shown:
+                continue
+        printed.append(text)
+    return printed
+
+
+def _box_shape(box) -> Shape:
+    return Shape(polygon=[(box[0], box[1]), (box[2], box[1]), (box[2], box[3]), (box[0], box[3])])
+
+
+def _check_silk(board, limits, findings, notes) -> None:
+    printed = _printed_texts(board)
+    nested = _nested(board, limits)
+    boxes = {id(text): Shape(polygon=text.box()) for text in printed}
+    shown = {text.component for text in printed if text.is_designator}
+    hidden = []
+    for component in board.components:
+        if _matches(component.designator, limits["no_designator"]) or not component.pads:
+            continue
+        if component.index not in shown:
+            hidden.append(component.designator)
+    if hidden:
+        findings.add("designator_missing", "warning", f"{len(hidden)} part(s) without a printed designator: {', '.join(hidden[:12])}{' ...' if len(hidden) > 12 else ''}", count=len(hidden))
+
+    for side in ("top", "bottom"):
+        layer = _overlay(side)
+        texts = [text for text in printed if text.layer == layer]
+        if not texts:
+            continue
+        pad_grid = Grid(2.0)
+        for pad in board.pads:
+            if pad.on_side(side):
+                pad_grid.add(pad.shape(side, grow=pad.mask_expansion if pad.mask_manual else limits["mask_expansion"]), pad)
+        text_grid = Grid(3.0)
+        for text in texts:
+            text_grid.add(boxes[id(text)], text)
+        part_grid = Grid(4.0)    # other parts by their pads only: a round or L-shaped outline has empty corners
+        for component in board.components:
+            box = component.pad_box() if component.side == side else None
+            if box:
+                part_grid.add(_box_shape(box), component)
+        for index, text in enumerate(texts):
+            shape = boxes[id(text)]
+            label = f"designator {text.content}" if text.is_designator else f"text '{text.content}'"
+            if text.height < limits["silk_height_min"] - 1e-6 or (not text.truetype and text.stroke < limits["silk_stroke_min"] - 1e-6):
+                findings.add("silk_size", "warning", f"{label}: {text.height:g} mm high, stroke {text.stroke:g} mm (wanted at least {limits['silk_height_min']:g} / {limits['silk_stroke_min']:g})",
+                             at=(text.x, text.y), measure=text.height)
+            for pad_index in pad_grid.near(shape, limits["silk_to_pad_min"]):
+                pad_shape, pad = pad_grid.items[pad_index]
+                gap = shape.distance(pad_shape)
+                if gap < limits["silk_to_pad_min"] - limits["silk_tolerance"]:
+                    findings.add("silk_on_pad", "error", f"{label} is {'on' if gap == 0 else f'{gap:.2f} mm from'} the opening of pad {pad.owner}.{pad.name}", at=(text.x, text.y), measure=gap, side=side)
+                    break
+            for other_index in text_grid.near(shape, limits["silk_to_silk_min"]):
+                if other_index <= index:
+                    continue
+                other = texts[other_index]
+                gap = shape.distance(boxes[id(other)])
+                if gap < limits["silk_to_silk_min"] - limits["silk_tolerance"]:
+                    other_label = f"designator {other.content}" if other.is_designator else f"text '{other.content}'"
+                    findings.add("silk_on_silk", "error", f"{label} and {other_label} are {'on each other' if gap == 0 else f'{gap:.2f} mm apart'}", at=(text.x, text.y), measure=gap, side=side)
+            if text.is_designator and text.component >= 0:
+                own = board.components[text.component]
+                own_box = own.body_box()
+                if own_box and own.side == side:
+                    centre = shape.centre()
+                    dot = Shape.circle(centre, 0.001)
+                    own_gap = dot.distance(_box_shape(own_box))
+                    if own_gap > limits["designator_reach_max"]:
+                        findings.add("designator_far", "warning", f"designator {text.content} stands {own_gap:.1f} mm from its part", at=(text.x, text.y), measure=own_gap, side=side)
+                    elif own_gap > 0:
+                        for part_index in part_grid.near(dot, own_gap):
+                            other_shape, other = part_grid.items[part_index]
+                            if other is own or not other.designator or own.designator in nested.get(other.designator, ()):
+                                continue
+                            other_gap = dot.distance(other_shape)
+                            if other_gap + 0.3 < own_gap and not _matches(other.designator, limits["no_designator"]):
+                                findings.add("designator_ambiguous", "warning", f"designator {text.content} is nearer to {other.designator} ({other_gap:.2f} mm) than to its own part ({own_gap:.2f} mm)",
+                                             at=(text.x, text.y), measure=own_gap - other_gap, side=side)
+                                break
+    notes["printed_texts"] = len(printed)
+
+
+def _legend_pattern(content: str) -> Optional[str]:
+    word = content.strip().upper().replace(" ", "")
+    for words, pattern in LEGENDS:
+        if word in words:
+            return pattern
+    return None
+
+
+def _check_legends(board, limits, findings, notes) -> None:
+    """A pin name printed on the board must stand at the pad that carries that net.
+
+    The part a name belongs to is the one whose pad is nearest to the text, a pad in line with the text first.
+    When that part has a pad on a net the name describes, that nearest pad must be such a pad (or a neighbour no
+    further away than a fitting one). A name beside a part that has no such net is not a pin name and is left alone.
+    """
+    # a pin name belongs to a connector, a module or a test point, never to the two pads of a small part beside it
+    pads = [
+        pad
+        for pad in board.pads
+        if pad.component >= 0 and (pad.hole > 0 or len(board.components[pad.component].pads) != 2)
+    ]
+    grid = Grid(3.0)
+    for pad in pads:
+        grid.add(Shape.circle((pad.x, pad.y), 0.01), pad)
+    checked = 0
+    for text in _printed_texts(board):
+        if text.is_designator or text.is_comment:
+            continue
+        pattern = _legend_pattern(text.content)
+        if not pattern:
+            continue
+        centre = Shape(polygon=text.box()).centre()
+        near = [grid.items[index][1] for index in grid.near(Shape.circle(centre, 0.01), limits["legend_reach"])]
+        if not near:
+            continue
+        # a name in a row of names stands in line with its pin: a pad in line with the text wins over a nearer one that is not
+        in_line = [other for other in near if min(abs(other.x - centre[0]), abs(other.y - centre[1])) <= 0.4]
+        pad = min(in_line or near, key=lambda other: math.hypot(other.x - centre[0], other.y - centre[1]))
+        component = board.components[pad.component]
+        fitting = [other for other in component.pads if re.search(pattern, other.net.upper())]
+        if not fitting:
+            continue
+        checked += 1
+        if pad in fitting:
+            continue
+        distance = math.hypot(pad.x - centre[0], pad.y - centre[1])
+        nearest_fit = min(fitting, key=lambda other: math.hypot(other.x - centre[0], other.y - centre[1]))
+        if math.hypot(nearest_fit.x - centre[0], nearest_fit.y - centre[1]) <= distance + 0.3:
+            continue
+        findings.add("legend", "error", f"'{text.content}' is printed at pin {pad.name} of {component.designator}, which is {pad.net or 'not connected'}; "
+                     f"{nearest_fit.net} is pin {nearest_fit.name}", at=(text.x, text.y))
+    notes["pin_names_compared_with_nets"] = checked
+
+
+# --------------------------------------------------------------------------- entry
+
+
+def review(path, limits: Optional[dict] = None) -> dict:
+    """Review a saved board. Returns {"file", "limits", "board", "findings", "problems", "notes"}."""
+    board = pcbgeom.read_board(path)
+    return review_board(board, limits, rule_exceptions(path))
+
+
+def review_board(board: pcbgeom.Board, limits: Optional[dict] = None, exceptions: Optional[Dict[str, float]] = None) -> dict:
+    """Review a board that is already in memory: one read from a file, or one built from a plan before it is drawn."""
+    merged = {**DEFAULT_LIMITS, **{key: value for key, value in (limits or {}).items() if value is not None}}
+    unknown = sorted(set(limits or {}) - set(DEFAULT_LIMITS))
+    findings = _Findings()
+    notes: dict = {}
+    if unknown:
+        notes["limits_not_understood"] = unknown
+    if board.warnings:
+        notes["reader_warnings"] = board.warnings
+    exceptions = {**(exceptions or {}), **merged["clearance_exceptions"]}
+    if exceptions:
+        notes["smaller_clearance_allowed_at"] = exceptions
+    _check_sizes(board, merged, findings)
+    _check_clearance(board, merged, exceptions, findings)
+    _check_vias_at_pads(board, merged, findings)
+    _check_between_pads(board, findings)
+    notes["routing"] = _check_corners(board, merged, findings)
+    _check_currents(board, merged, findings, notes)
+    _check_parts(board, merged, findings, notes)
+    _check_edges(board, merged, findings, notes)
+    _check_rails(board, merged, findings, notes)
+    _check_mechanics(board, merged, findings, notes)
+    _check_silk(board, merged, findings, notes)
+    _check_legends(board, merged, findings, notes)
+    size = board.size()
+    return {
+        "file": board.path,
+        "limits": merged,
+        "board": {
+            "size_mm": list(size) if size else None,
+            "parts": len(board.components),
+            "pads": len(board.pads),
+            "vias": len(board.vias),
+            "tracks": len([t for t in board.tracks if t.layer in (LAYER_TOP, LAYER_BOTTOM) and t.component < 0 and not t.in_polygon]),
+            "cutouts": len(board.cutouts),
+        },
+        "findings": findings.items,
+        "problems": [finding for finding in findings.items if finding["severity"] == "error"],
+        "notes": notes,
+    }
+
+
+def render_review(report: dict, examples: int = 6) -> str:
+    """The review as text: one block per kind of finding, the worst first."""
+    lines = [f"Board review of {report['file']}"]
+    board = report["board"]
+    size = board["size_mm"]
+    lines.append(f"  {size[0]:g} x {size[1]:g} mm, " if size else "  no outline, ")
+    lines[-1] += f"{board['parts']} parts, {board['pads']} pads, {board['vias']} vias, {board['tracks']} routed tracks, {board['cutouts']} cut-out(s)"
+    groups: Dict[str, List[dict]] = defaultdict(list)
+    for finding in report["findings"]:
+        groups[finding["check"]].append(finding)
+    order = {"error": 0, "warning": 1, "note": 2}
+    counted = Counter(finding["severity"] for finding in report["findings"])
+    lines.append(f"  {counted.get('error', 0)} to correct or accept, {counted.get('warning', 0)} to look at")
+    for check, items in sorted(groups.items(), key=lambda pair: (min(order[item["severity"]] for item in pair[1]), pair[0])):
+        severity = min((item["severity"] for item in items), key=order.get)
+        lines.append("")
+        lines.append(f"[{severity}] {check}: {len(items)}")
+        for item in items[:examples]:
+            place = f"  at ({item['at'][0]:g}, {item['at'][1]:g})" if "at" in item else ""
+            lines.append(f"    {item['message']}{place}")
+        if len(items) > examples:
+            lines.append(f"    ... and {len(items) - examples} more (--json lists all)")
+    if report["notes"]:
+        lines.append("")
+        lines.append("Notes")
+        for key, value in report["notes"].items():
+            lines.append(f"  {key.replace('_', ' ')}: {value}")
+    return "\n".join(lines) + "\n"

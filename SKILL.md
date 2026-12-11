@@ -9,7 +9,10 @@ description: Vendor-neutral hardware engineering agent workflow for requirements
 Perform the engineer's repeatable hardware development workflow and reproduce approved design conventions through evidence-backed profile rules. Do not claim exact human-like thinking; target measurable consistency with approved decisions and reduced correction rate.
 
 ## Load first
-Read `AI_INSTRUCTIONS.md`, `01_CORE/engineering_personalization.md`, `01_CORE/standards_applicability.md`, and `03_SKILLS/agent_orchestration/SKILL.md`. Then load only the relevant lifecycle and specialist skills.
+Read `AI_INSTRUCTIONS.md`, `01_CORE/engineering_personalization.md`, `01_CORE/engineer_profile.md`, `01_CORE/style_profile.md`, `01_CORE/standards_applicability.md`, and `03_SKILLS/agent_orchestration/SKILL.md`. Then load only the relevant lifecycle and specialist skills.
+
+## Design memory
+`python 04_TOOLS/hwd.py` gives access to the engineer's approved conventions (`style show`), finished sheets that can be reused whole (`sheets find`), circuits from past designs (`patterns find`), the component database (`lib find`; `lib search`, `lib models` and `lib add` to extend it during a design; `lib audit` to check a design against it), a style check for a project (`check`) and a review of the fabrication files of a finished board (`fab review`). With Altium running and the `eda-agent` bridge attached, `altium status`, `altium crosscheck` and `altium style-check` look at the live session. Use them before and after design work as described in `03_SKILLS/10_design_from_memory/SKILL.md`. Reuse before drawing: a whole sheet, then the circuit around one part, then new work where there is no precedent.
 
 ## Workflow
 1. Classify product: general, industrial, automotive, power, RF, high-speed, safety-related, or other.
@@ -29,6 +32,8 @@ Read `AI_INSTRUCTIONS.md`, `01_CORE/engineering_personalization.md`, `01_CORE/st
 - Checkpoint before changes; preserve original files and report diffs.
 - Distinguish AI reasoning, tool execution, simulation, and physical test evidence.
 - No fabrication order or production release without explicit approval.
+- Only the engineer approves a style rule. Mined candidates and past-design patterns are evidence, not rules.
+- Data extracted from real projects stays in `_private/` and is never committed or quoted in tracked files.
 
 ## Lifecycle skill map
 - Requirements: `03_SKILLS/01_requirements_architecture/SKILL.md`
@@ -39,6 +44,8 @@ Read `AI_INSTRUCTIONS.md`, `01_CORE/engineering_personalization.md`, `01_CORE/st
 - Verification: `03_SKILLS/06_simulation_verification/SKILL.md`
 - Manufacturing: `03_SKILLS/07_manufacturing_release/SKILL.md`
 - Embedded: `03_SKILLS/08_embedded_firmware/SKILL.md`
+- Style learning: `03_SKILLS/09_style_learning/SKILL.md`
+- Designing from memory: `03_SKILLS/10_design_from_memory/SKILL.md`
 - Automotive: `03_SKILLS/automotive_hardware/SKILL.md`
 - Industrial: `03_SKILLS/industrial_hardware/SKILL.md`
 - Orchestration: `03_SKILLS/agent_orchestration/SKILL.md`

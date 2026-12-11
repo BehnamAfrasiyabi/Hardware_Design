@@ -1,5 +1,147 @@
 # Changelog
 
+## 0.6.0 - 2026-12-11
+- The design run is written down: `01_CORE/design_process.md`. A brief closed with the engineer, his word to start,
+  schematic, board, the designer's own review, outputs chosen at the end. It says why (what a first run lost its
+  hours to), ten rules of the run, which outputs exist as optional work, and which tools are still missing here.
+- `hwdesign` 0.4.0, three new commands, standard library only, 27 new tests:
+  - `brief`: the design brief of a project. 44 decisions, each one there because leaving it open has cost a
+    correction; a decision is agreed, left to the designer or not applicable; defaults of a class of board are
+    proposed and count only when the engineer confirms them (`01_CORE/design_defaults.json`).
+  - `flow`: the state of a run as gates with their evidence and their time; nothing passes before the start; a
+    change reopens the gates behind it; any agent can read where the run stands.
+  - `review board`: a saved .PcbDoc measured as a reviewer looks at it after the rule check (vias at pads, tracks
+    between pads, corners and stray pieces, gaps, edges, heights, screw heads, text on pads, a designator that reads
+    as a neighbour's, a pin name at the wrong net, supply tracks against their current). It reads the file itself
+    (`altium/pcbgeom.py`: every primitive with its place) in about three seconds for 170 parts.
+- New skill `11_senior_review`: the designer reviews his own finished design in the role of a critic, measured checks
+  first, then the sheets, the board area by area, the mechanics, and whether the parts of the design agree.
+- Style profile: 21 rules the engineer stated in words (board, parts, sheets, process). Numbers that hold for one
+  class of board only are defaults of that class, not rules: his own finished boards differ in them.
+- `AI_INSTRUCTIONS.md`: the design run and its commands; `05_pcb_design`: the board is measured at three points;
+  `07_manufacturing_release`: which outputs a project gets is decided at the end.
+- MCP server: `board_review`, `brief_check`, `design_run_status`.
+
+## 0.5.2 - 2026-12-11
+- Style profile: `PCB.SYNC_WITH_SCHEMATIC`, stated by the engineer. When he runs Update PCB himself nothing may be
+  listed; after a change of the schematic the board is updated until both are in sync.
+- `05_pcb_design`: two steps added. 13: how the change list of a transfer is emptied (what fills it without a design
+  fault, why a class that exists on the board only keeps coming back, what to do with the copper of a pin whose net
+  changed, a connector with another pin order than its neighbours). 14: a board the engineer has edited by hand is
+  the authority; a change is applied as a difference and his edits are kept and read as corrections of style.
+- `04_TOOLS/eda-agent/README.md`: what a seventh session with the bridge showed (reading the change order dialog
+  page by page, the message that replaces it when nothing differs, a rule that moves to priority 1 when its scope is
+  changed, line breaks of a text frame, helpers lost with the interpreter).
+
+## 0.5.1 - 2026-12-11
+- `06_simulation_verification`: what a report may say about a simulation. An effect credited to a part needs the run
+  without that part; a transient runs until the quoted limit is reached; bias- and temperature-dependent values are
+  given as bounding runs; the report reads its numbers from the result files.
+- `07_manufacturing_release`: new section "Design document" (pictures drawn from the fabrication files, schematic
+  sheets as vector pages, tables compared with the netlist, device claims read again in the data sheet).
+- `05_pcb_design`: how silkscreen is read (a row of pin names for every connector on the same side, a word space
+  between texts on one line).
+- `04_TOOLS/eda-agent/README.md`: what a sixth session with the bridge showed (designator rotation is not written,
+  Altium re-segments an edited net, deleting by position at junctions, what an OutJob run leaves open).
+
+## 0.5.0 - 2026-12-11
+- Added `fab review` to `hwdesign` (now 0.3.0): the Gerber and NC drill files of a finished board are read
+  and compared with each other, without the CAD program. Reported: anything but closed contours in the
+  outline file, plated holes without a pad or with a thin annular ring on one layer, solder paste over or
+  against a hole, via holes inside or against the mask opening of a pad. Standard library only; the same
+  check is offered to MCP clients as the read-only tool `fabrication_review`. What it measures and what it
+  leaves to the DRC: "Fabrication files" in `04_TOOLS/hwdesign/README.md`. 29 new tests on synthetic files.
+- Every check answers a fault found on a real two-layer board whose DRC was clean: a keep-out region of a
+  module footprint plotted into the outline file, a thermal-via pad with a 0.05 mm ring on the bottom layer,
+  vias of 0.5 mm inside and against soldered pads. After the board was corrected the review found nothing.
+- `07_manufacturing_release` gained "Review of the fabrication files": what to look for in the files that
+  are sent (outline, rings, paste, vias at pads, fiducials, pour connections, variants in the outputs,
+  agreement of the assembly lists). `05_pcb_design` says when to decide how vias meet soldered pads.
+- `04_TOOLS/eda-agent/README.md`: what a fifth session with the bridge showed, among it a rule field that
+  makes a board unsaveable without a message, a save call that reports success regardless, variations that
+  are ignored in hierarchical projects, and how a library footprint was replaced.
+
+## 0.4.0 - 2026-12-09
+- Added the component-database tools to `hwdesign` (now 0.2.0): the workbook behind the engineer's Altium
+  DbLib is kept by commands instead of by hand. `lib find` lists parts in his order of choice (his preferred
+  part, a part he used before, high stock at LCSC, the lower price); `lib search` and `lib lcsc` read LCSC;
+  `lib models` finds symbols and footprints of the library; `lib add` writes a part with LCSC's data, or one
+  entered by hand for what LCSC does not list, on the sheet of its kind; `lib set` and `lib prefer` correct
+  and mark a row; `lib refresh` reads stock, price and lifecycle with their day; `lib link-lcsc` finds the
+  LCSC number of rows that have none; `lib check` checks keys, symbols, footprints and cell types;
+  `lib audit` compares a design with the database; `lib sync-dblib` brings the DbLib in line with the sheets.
+- The database has one sheet per general kind of part (18 categories) with a standard set of columns; the
+  two older sheets keep their own columns. Layout, columns and procedure: "Component database" in
+  `04_TOOLS/hwdesign/README.md`.
+- Writing the workbook needs `openpyxl`, the second and last exception to "standard library only". Every
+  change is made on a snapshot, written beside the original, read back and compared cell by cell, and only
+  then moved into place with a dated copy kept; a workbook that changed meanwhile or is open in another
+  program is left alone.
+- Recorded four rules the engineer stated on parts in the style profile: `PARTS.SOURCES` (LCSC, Mouser,
+  DigiKey; LCSC first), `PARTS.STOCK_AND_PRICE` (high stock at LCSC, lower price, acceptable quality),
+  `PARTS.LIBRARY` (his database library is the reference for all projects) and `PARTS.LIBRARY_GROWS` (it is
+  developed during every design). The list of makers the tools rank by is a proposal until he gives his
+  own as `PARTS.ACCEPTED_MAKERS`.
+- Recorded three more rules he stated: the library is mandatory in every design (`PARTS.LIBRARY_MANDATORY`),
+  footprints are kept in separate libraries by category (`PARTS.FOOTPRINT_LIBRARIES`), and symbol pins,
+  footprints and pin functions are to be made sure of (`PARTS.MODEL_CORRECTNESS`). The database has a
+  `Model_Check` column for the result, `lib add` finds the library file of a symbol or footprint by its
+  name, and step 12 of the component selection skill says what is checked. His one large footprint
+  library was divided into 19 by kind and every pair of symbol and footprint in the database was checked;
+  see "Verification status" in `04_TOOLS/hwdesign/README.md`.
+- The MCP server offers four more read-only tools: `library_models`, `library_search`, `library_check`,
+  `library_audit`. Changes to the database are not offered over MCP.
+- Updated `02_component_selection` and `10_design_from_memory`: every part is placed from the database, a
+  part it lacks is added to it during the design, and a finished design is audited against it.
+- Tried on the engineer's own library, which is private and not part of this repository; what was and was
+  not verified is listed under "Verification status" in `04_TOOLS/hwdesign/README.md`. Observations on the
+  bridge's database calls are in `04_TOOLS/eda-agent/README.md`.
+
+## 0.3.0 - 2026-12-09
+- Added the `hwdesign` design-memory tools under `04_TOOLS/` (Python standard library only, apart from `frames write`):
+  offline readers for Altium `.PrjPcb`, `.SchDoc`, `.PcbDoc` and `.DbLib`; a private project corpus;
+  mining of shared conventions with evidence, exceptions and open questions; a versioned style profile
+  of the engineer's decisions; a style checker for projects; circuit patterns from past designs; a
+  searchable index of the component library; a read-only MCP server.
+- Added a catalogue of reusable function sheets (`sheets build`, `find`, `show`) and the reuse order
+  it serves: a whole sheet, then the circuit around one part, then new drawing.
+- Added a live link to a running Altium Designer through the `eda-agent` MCP server (`altium status`,
+  `start`, `call`, `crosscheck`, `style-check`), with a standard-library MCP client, and an export of
+  the profile as an eda-agent rules file (`style export`). Calls that edit the design, save every
+  document or synthesise input are off unless asked for.
+- Verified the live link with Altium Designer 26.7.1 and eda-agent 0.8.1 on a project outside the
+  corpus: Altium and the file readers agree on all 116 components, 369 pin names and 330 board pins.
+  No edit was made in that session.
+- Exercised editing through the bridge on one new, private project (schematic and a two-layer board
+  from an empty folder). The bridge's failures met on the way, one of which hung Altium, and the rules
+  for agents that follow from them are recorded in `04_TOOLS/eda-agent/README.md`. The project itself
+  is not part of this repository.
+- Made the component-library reader safe for Altium: the workbook is read as a snapshot and never held
+  open, the index reports when the workbook has changed since it was built, and a live call that would
+  make Altium open a workbook another program holds is refused before it is sent. Microsoft's ACE
+  driver cannot open a workbook any other process has open and reports it as a format error; inside
+  Altium that stopped the bridge script once. Recorded in `04_TOOLS/eda-agent/README.md`.
+- Added `01_CORE/style_profile.md`, generated from `01_CORE/style_profile.json`. Its first four rules are the
+  engineer's own statements about schematic sheets: a frame round every section, the section title as on his
+  reference sheet, the meaning of grey, blue and orange frames, and his personal template for every sheet.
+  No mined convention is approved yet.
+- Added `frames show`, `frames check` and `frames write`: read the blankets, block titles and notes of a
+  sheet, check a sheet against the three frame rules, and write these objects into a closed `.SchDoc`,
+  because the eda-agent bridge can create neither a Blanket nor a text frame without a border. The
+  schematic reader now also reads the `Additional` stream, where Altium keeps blankets. Tried on one
+  private sheet: Altium Designer 26.7.1 opened, printed and saved the 27 objects written. This is the
+  only command of the package that writes into an Altium file.
+- Added the skills `09_style_learning` and `10_design_from_memory`.
+- Added 174 automated tests; 167 of them build synthetic files and need neither a real project nor Altium. Verified the readers on five real projects
+  and, for one board, against Altium's own NC drill, pick-and-place and bill-of-materials exports.
+- Added a privacy boundary: project data is written to `_private/`, which git ignores; native Altium
+  files are ignored; the profile stores decisions and evidence counts only.
+- Added a project-level `.mcp.json` for MCP clients that read one.
+- Updated the entry points, universal instructions, engineer profile and contribution rules to use the tools.
+- Added Behnam's initial cross-agent profile with explicit evidence and approval states.
+- Added lightweight entry-point adapters for Codex/AGENTS-compatible clients, Claude, Gemini, and GitHub Copilot.
+- Added a correction log and cross-agent consistency benchmark for measured, reviewable learning.
+
 ## 0.2.0 - 2026-11-18
 - Added curated third-party hardware specialist skills with retained attribution and licenses.
 - Added Altium live-session MCP adapter documentation and upstream autonomous design skill.

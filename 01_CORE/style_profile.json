@@ -1,0 +1,778 @@
+{
+  "schema": "hwdesign.style_profile/1",
+  "owner": "Behnam Afrasyabi",
+  "revision": 35,
+  "updated": "2026-12-11",
+  "rules": [
+    {
+      "id": "PARTS.FOOTPRINT_LIBRARIES",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "PCB footprints are kept in separate libraries by category, never all in one large file: opening, adding to and saving a very large library costs time, and design speed matters greatly.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.LIBRARY",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The engineer's Altium database library is the reference library for all his projects. Part data is kept in the workbook Altium_DB.xlsx, which Altium reads through Altium_DB.DbLib; each general category of part has a sheet of its own, as capacitors and resistors do; schematic libraries are in one named folder and PCB libraries in another; part numbers and part data must be correct.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.LIBRARY_GROWS",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The library is developed during every design: a part a design needs and the library lacks is added to it as part of that design.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.LIBRARY_MANDATORY",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Using the reference library is a requirement of every design, not an option: each part a product needs is added to the library during its design and placed from it, so that every part has one record with its part number, its manufacturer and correct data, gathered in one place. Every design leaves the library more complete.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.MODELS_3D",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Every part has a 3D model.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.MODEL_CORRECTNESS",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Be sure of every part of the library: the pins of the symbol, the footprint, the connection between pins and pads, and the function of each pin must be correct, so that no problem appears later.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.RATINGS_AND_COST",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Ratings are at an industrial level but not wastefully high: a part rated far above its rail, such as a 50 V capacitor on 3.3 V, is reviewed and replaced by a suitable one when that lowers the cost.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.SOURCES",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "In every design the reference for choosing parts is three distributors: LCSC, Mouser and DigiKey. LCSC has priority.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PARTS.STOCK_AND_PRICE",
+      "key": "",
+      "context": "",
+      "category": "Parts and library",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Use parts that LCSC holds in high stock and that cost less, at a quality the engineer accepts.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "PCB.APPEARANCE",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Beside every engineering rule the board must look good: neat enough to be presented.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.CONNECTOR_GUIDES",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The board carries guides for its connections wherever it can: every connector says what each pin is for, as on his earlier boards, and the direction of parts such as LEDs is marked.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.CONVEYOR_SIDES",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "For production by machine the parts keep at least 5 mm from the board edge on two sides. On the other two sides parts may come as near the edge as wanted, within the standard, as connectors and plugs do.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PCB.DESIGNATORS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Designators are readable and it is clear which part each one belongs to.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.EMC",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The board is laid out to EMC and EMI practice.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.FEW_VIAS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Use as few vias as possible.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.FIDUCIALS_AND_TEST_POINTS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Fiducials for machine assembly are on the board, and test points where they are needed.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.NO_TRACK_THROUGH_SMALL_PARTS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "No track is run through the middle of a small SMD part such as a resistor, a capacitor or a diode.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.NO_VIA_ON_PAD",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Vias are not placed on pads; a via keeps a little distance from every pad.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PCB.ORIENTATION_MARKS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The orientation of a part can be seen from its footprint, as the pin 1 mark of an IC shows it.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PCB.PART_SPACING",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Parts are placed compactly but not against each other: small SMD parts keep some room between them, and parts keep a distance from the board edge, so that assembly has no trouble.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.SILK_TEXTS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Texts are written on the top overlay, readable, clear of everything else and on no part or pad. The logo, the web address, the support address and the version of the board are on the board and can be seen.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.SYNC_WITH_SCHEMATIC",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "When the engineer runs Update PCB himself, nothing may be listed. After a change of the schematic the board is updated until schematic and board are in sync, the change list of the transfer included.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11, after he changed the pin order of a connector on a sheet."
+        }
+      ]
+    },
+    {
+      "id": "PCB.TRACK_CORNERS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Tracks have no 90-degree corners; tracks are clean and tidy.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PCB.TRACK_WIDTH_BY_CURRENT",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The width of a track follows the current it carries.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "PROCESS.OUTPUTS_BY_ENGINEER",
+      "key": "",
+      "context": "",
+      "category": "Design process",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The engineer produces the outputs himself: Gerber files, the bill of materials and the rest. The designer makes no output unless he is told to, and concentrates on design and implementation.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PROCESS.OUTPUTS_PER_PROJECT",
+      "key": "",
+      "context": "",
+      "category": "Design process",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Outputs belong to their project: a design document, the files of one factory or simulations made for one project are not made for the next unless that project asks for them.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PROCESS.RUN",
+      "key": "",
+      "context": "",
+      "category": "Design process",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Every project runs the same way: the requirements and the essentials of the system are settled together and closed; on his word the design starts, first the schematic, then the PCB; the outputs of the project are decided together at the end.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PROCESS.SELF_REVIEW",
+      "key": "",
+      "context": "",
+      "category": "Design process",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "At the end the designer reviews his own work with the eye of a critic and senior designer, finds the faults of the design and of its mechanics, and improves them.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PROCESS.SPEED_AND_ACCURACY",
+      "key": "",
+      "context": "",
+      "category": "Design process",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The aim of designing with AI is fewer design faults and less design time: from the word to start until the PCB is finished the least time is to pass, with the greatest accuracy.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "SCHEMATIC.BLOCK_FRAMES",
+      "key": "",
+      "context": "",
+      "category": "Schematic text and colour",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Draw a frame around every functional section of a schematic sheet so that the sections are visibly separate. In Altium the frame is a Blanket (red dashed outline), one per section, as on the engineer's sheets.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated in chat on 2026-12-09; the Blanket is what the engineer's own sheets and reference picture use."
+        }
+      ]
+    },
+    {
+      "id": "SCHEMATIC.BLOCK_TITLE",
+      "key": "",
+      "context": "",
+      "category": "Schematic text and colour",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Give every section a title at the top-left inside its frame, drawn like the engineer's reference: the name in Arial 12 inside a hollow light-grey box (RGB 198,195,198, line width Medium, 350 mil high), 100 mil in from the left edge of the frame and 150 mil below its top edge.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated in chat with a reference picture on 2026-12-09; the dimensions and RGB values were measured on the engineer's reference sheet."
+        }
+      ]
+    },
+    {
+      "id": "SCHEMATIC.FRAME_COLOURS",
+      "key": "",
+      "context": "",
+      "category": "Schematic text and colour",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "The colour of the frame around a text tells what kind of text it is: grey (RGB 198,195,198) = the name or specification of the section; blue (RGB 74,134,232) = descriptions and explanatory text; orange (RGB 255,153,0) = warnings and very important points that must be respected in the PCB layout.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated in chat with a reference picture on 2026-12-09; the dimensions and RGB values were measured on the engineer's reference sheet."
+        }
+      ]
+    },
+    {
+      "id": "SCHEMATIC.PERSONAL_TEMPLATE",
+      "key": "",
+      "context": "",
+      "category": "Schematic sheet setup",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Always draw schematics on the engineer's personal sheet template. He changes the template himself when a project needs a different one; do not choose another template for him.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-09",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated in chat on 2026-12-09."
+        }
+      ]
+    },
+    {
+      "id": "SCHEMATIC.SHEETS_AND_BLOCK_DIAGRAM",
+      "key": "",
+      "context": "",
+      "category": "Schematic sheet setup",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "A design is drawn as separate sheets joined by one block diagram; the connections between the sheets are drawn there so clearly that a reader understands the system from it.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    },
+    {
+      "id": "SCHEMATIC.SHORT_NOTES",
+      "key": "",
+      "context": "",
+      "category": "Schematic text and colour",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "Notes on a sheet are short and clear: what matters is written, long explanation is avoided.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-11",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-10."
+        }
+      ]
+    }
+  ]
+}

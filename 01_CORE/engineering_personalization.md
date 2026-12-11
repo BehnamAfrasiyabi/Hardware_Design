@@ -1,6 +1,6 @@
 # Engineer-Specific Design Profile
 
-Status: Initial framework — NOT YET CALIBRATED against a representative set of the user's released designs.
+Status: Framework with tooling. Example projects have been mined; BARELY CALIBRATED: the profile holds four rules the engineer stated himself (schematic block frames, block titles, frame colours, personal template), and no mined convention has been approved by him yet.
 
 ## Purpose
 Make the agent follow the engineer's demonstrated design decisions and presentation conventions without confusing personal preference with engineering requirements.
@@ -12,6 +12,17 @@ Make the agent follow the engineer's demonstrated design decisions and presentat
 4. Task-specific choices: explicit instructions for the current project.
 
 Higher layers override lower layers. Personal style must never override safety, datasheet limits, standards, or explicit project requirements.
+
+## Tooling
+The `hwdesign` tools (`04_TOOLS/hwdesign/README.md`) carry out this framework:
+- extraction of projects into a private corpus, without Altium running;
+- mining of conventions with evidence, exceptions and open questions where projects disagree;
+- a versioned profile of the engineer's decisions: `01_CORE/style_profile.json`, rendered to `01_CORE/style_profile.md`;
+- a checker that compares a design with the approved rules;
+- reading, checking and writing of the block frames, block titles and notes of a schematic sheet;
+- lookup of circuits from past designs and of parts in the engineer's library.
+
+Follow `03_SKILLS/09_style_learning/SKILL.md` to learn and `03_SKILLS/10_design_from_memory/SKILL.md` to apply. The tools measure what is written in the files. Judgement that leaves no simple trace, such as placement strategy, loop areas and return paths, must be captured as explicit instructions from the engineer.
 
 ## How to learn the engineer's style
 Collect multiple approved Altium projects, not isolated screenshots. For each project:

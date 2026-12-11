@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hwdesign"
+version = "0.3.0"
+description = "Design-memory tools for Altium projects: learn an engineer's conventions from approved designs, check new designs against them, and keep the component database they are built from."
+readme = "hwdesign/README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+# Writing the component database's workbook (lib add, set, prefer, refresh, audit --count).
+library = ["openpyxl"]
+# Writing block frames into a schematic sheet (frames write).
+frames = ["pywin32; platform_system == 'Windows'"]
+
+[project.scripts]
+hwd = "hwdesign.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["hwdesign*"]

@@ -9,15 +9,28 @@ Before a substantial task, load:
 2. `01_CORE/ai_execution_protocol.md`
 3. `01_CORE/research_and_verification.md`
 4. `01_CORE/engineering_personalization.md`
-5. `01_CORE/standards_applicability.md`
-6. `03_SKILLS/agent_orchestration/SKILL.md`
-7. The native lifecycle skill and relevant specialist role(s)
-8. The project's approved engineer style profile and standards applicability record, if available.
+5. `01_CORE/engineer_profile.md`
+6. `01_CORE/style_profile.md` (the approved, tool-checked conventions)
+7. `01_CORE/standards_applicability.md`
+8. `03_SKILLS/agent_orchestration/SKILL.md`
+9. `01_CORE/design_process.md` (the design run: brief, start, schematic, board, review, outputs)
+10. The native lifecycle skill and relevant specialist role(s)
+11. The project's own design brief, the state of its run, its style exceptions and standards applicability record, if available.
 
 Do not load every file blindly. Use the task router and retrieve only relevant specialist documents.
 
 ## Before work
 Summarize objective, scope, lifecycle phase, constraints, inputs, tool access, and deliverable. Inspect supplied artifacts and revisions. Identify missing information. Ask concise questions when essential; otherwise proceed with labeled assumptions.
+
+## The design run
+Every new design follows `01_CORE/design_process.md`. In short:
+- **Before the start** the engineer and the agent close the design brief together: `brief new <file> --name <project> --preset <class>` writes it, `brief set`, `brief confirm` and `brief limit` fill it, `brief check <file>` lists what is still open. Ask about the open decisions in one round, grouped; a decision he leaves to the designer is closed as `designer`. Nothing is drawn while `brief check` says NOT READY.
+- **When the engineer says "start"**: `flow init <state> --name <project> --brief <file>`, then `flow pass <state> brief_closed ...` and `flow pass <state> start_given --evidence "<his words>"`. From here to the reviewed board the agent works without stopping to ask what the brief answers; first the schematic, then the board.
+- **At every gate** `flow status <state>` names the next gate and what shows it; `flow pass` records it with its evidence. After a lost session, read `flow status` and the project's notes before anything else.
+- **On the board** run `review board <PcbDoc> --brief <file>` after placement, after routing and after the silkscreen; it takes seconds and reads the saved file.
+- **Before the hand-over** review the whole design as a senior reviewer (`03_SKILLS/11_senior_review/SKILL.md`) and leave schematic and board in sync.
+- **The engineer makes the outputs himself.** Do not make fabrication files, bills of materials, placement lists, drawings, a design document or simulations unless he asks for that output in this project. The agent's work is design and implementation.
+- A change by the engineer after a gate: `flow reopen <state> <gate> --reason ...`, then pass the reopened gates again by new evidence.
 
 ## Engineer-style reproduction
 - Use approved project examples and explicit style rules, not guesses about personal taste.
@@ -25,6 +38,23 @@ Summarize objective, scope, lifecycle phase, constraints, inputs, tool access, a
 - Never sacrifice electrical correctness, safety, EMC, IPC workmanship, or project requirements to mimic a style.
 - Treat a style rule as confirmed only after explicit approval or repeated evidence across approved projects.
 - When no approved profile exists, state that style reproduction is not yet calibrated.
+- Record consequential corrections and approved decisions using `05_TEMPLATES/design_correction_log_template.md`; do not turn a one-off correction into a global rule without approval.
+
+## Design memory tools
+The `hwdesign` tools in `04_TOOLS/` hold the engineer's design memory. Run them with `python 04_TOOLS/hwd.py <command>`, or through the MCP server `python 04_TOOLS/hwd.py mcp`.
+- Before drawing or reviewing: read the approved rules (`style show`, or `01_CORE/style_profile.md`).
+- Before drawing a functional block: look for a finished sheet of that function (`sheets find`, `sheets show`) and reuse the file when one fits. Reuse goes from large to small: a whole sheet, then the circuit around one part, then new drawing where there is no precedent.
+- Before wiring a part: look up how it was wired before (`patterns find`, `patterns show`). A pattern is a record of a past design, not a verified reference; re-check every value against the datasheet for the new conditions.
+- Before choosing a part: search the engineer's component database (`lib find`). It is the reference library for every project, and it lists parts in his order of choice: the part he marked as preferred, a part he used before, high stock at LCSC, the lower price. A library row is a catalogue entry, not a verified part.
+- When the database lacks a part the design needs: find it on LCSC first, then Mouser, then DigiKey (`lib search`, `lib lcsc`), find its symbol and footprint in the library (`lib models`), add it (`lib add`, first with `--dry-run`) and place it from the database. Do not place a part from another library. Never write stock, a price or a distributor's number from memory, and never mark a part as preferred for the engineer.
+- The component database is mandatory in every design, and so is being sure of each part before it is used: its symbol pins, its footprint, the match of pin numbers and pad numbers, and the function of each pin for the package that is bought (step 12 of `03_SKILLS/02_component_selection/SKILL.md`). Read the row's `Model_Check`; do not place a part whose check is open or failed.
+- After editing a project: `lib audit <project.PrjPcb>` as well. It names the parts that were not placed from the database and the parts LCSC has none of.
+- After editing a project: save it and run `check <project.PrjPcb>`. Fix or justify each departure. The style check does not judge the circuit and does not replace ERC, DRC or review.
+- After writing fabrication files: `fab review <output folder>`. It reads the Gerber and drill files themselves and reports what a clean DRC does not show (a filled shape in the outline file, a thin annular ring on one layer, paste or a pad opening at a via hole). Dispose of every finding before the files leave; see `03_SKILLS/07_manufacturing_release/SKILL.md`.
+- With a live Altium bridge (`04_TOOLS/eda-agent`): `altium status` before anything else, `altium style-check` on the open design while drawing, `altium crosscheck` to confirm the bridge and the files agree. Read `04_TOOLS/eda-agent/README.md` first. Edit a new project or a copy, keep synthesised input off while the engineer is at the machine, never call a save-everything or detach tool while they have unsaved work, and report any call that misbehaved.
+- Never hold the component database's workbook open in a script or interpreter: Altium cannot connect to it while anything else has it open. Change it only with the `lib` commands, which keep a dated copy and prove what they wrote.
+- To learn or update conventions: follow `03_SKILLS/09_style_learning/SKILL.md`. Only the engineer approves, rejects or sets a rule; an agent records the decision with the engineer's name and never decides on their behalf.
+- Everything extracted from real projects lives in `_private/` and is never committed, quoted in tracked files, or pasted into issues, pull requests or commit messages.
 
 ## Standards and project class
 First classify the product and target markets. Create or load a standards applicability record. Select exact standards and editions based on product category, customer/OEM requirements, installation, environment, ports, and jurisdiction. Do not apply all standards indiscriminately. Never invent clause numbers, limit values, test severities, or compliance claims. IPC, IEC, CISPR, ISO, AEC-Q, OEM and regulatory documents must be verified from authorized/current sources.

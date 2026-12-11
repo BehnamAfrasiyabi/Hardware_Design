@@ -12,3 +12,25 @@ _Project Outputs/
 History/
 __Previews/
 *.PrjPcb.Zip
+
+# Private design memory: the corpus, mined evidence, circuit patterns and parts
+# index extracted from real projects. These carry client names, file paths and
+# circuit details. Never commit them to this repository.
+_private/
+
+# Native design files do not belong in this repository either. Keep real
+# projects outside it and point the tools at them.
+*.SchDoc
+*.PcbDoc
+*.PrjPcb
+*.PrjPcbStructure
+*.SchLib
+*.PcbLib
+*.IntLib
+*.DbLib
+*.OutJob
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
