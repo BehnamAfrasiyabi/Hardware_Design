@@ -2,12 +2,27 @@
 
 Tool-specific procedures state supported versions, prerequisites, inputs, actions, outputs, limitations, and validation.
 
-- `hwdesign/` with the launcher `hwd.py`: design-memory tools. Read Altium projects offline, mine the conventions they share, record the ones the engineer approves, check new designs against them, look up past circuits, reusable sheets and library parts, cross-check a live Altium session against the files, write the block frames, titles and notes of a schematic sheet, and keep the engineer's component database: search it in his order of choice, add the parts a design needs from LCSC, refresh stock and price, audit a design against it, and review the Gerber and drill files of a finished board for what a DRC does not show. Python standard library only, except that writing frames needs `pywin32` and writing the component database needs `openpyxl`. See `hwdesign/README.md`. Tests in `tests/`.
-- `eda-agent/`: live Altium/KiCad/EasyEDA MCP bridge and autonomous design skill. Experimental; evaluate on disposable copies first. `eda-agent/README.md` records what was observed with it here, including the known issues.
-- `altium/`: Altium Designer scripts, SDK and project automation guidance.
-- `simulation/`: SPICE/model selection, setup, convergence, result review.
-- `automation/`: scripts, reproducible environments, CI, file conversion.
+| Folder | What it is |
+|---|---|
+| `hwd.py`, `hwdesign/` | The design tools of this repository, one command line (`python 04_TOOLS/hwd.py --help`) and one Python package. `hwdesign/README.md` describes every command and module. |
+| `tests/` | Their tests: `python -m unittest discover -s 04_TOOLS/tests -t 04_TOOLS`. They build their own small Altium files and need no project, no library and no Altium. |
+| `eda-agent/` | The bridge to a running Altium (third-party MCP server). `eda-agent/README.md` holds what was observed with it here: every trap that has cost time, and how it is installed. Its source is kept in `eda-agent/source/` on the machine that uses it and is not part of this repository. |
+| `altium/` | Notes on Altium Designer scripts, SDK and project automation. |
 
-The two Altium tools complement each other: `eda-agent` acts inside a running Altium session, `hwdesign` knows how this engineer's designs are built and verifies that a result follows suit. Neither supplies engineering judgement.
+What `hwdesign` does, by stage of a design run (`01_CORE/design_process.md`):
+
+| Stage | Tools |
+|---|---|
+| Before the start | `brief` (the decisions agreed before a design starts), `flow` (gates of the run with their evidence) |
+| Memory of earlier designs | `corpus`, `style`, `check`, `patterns`, `sheets`, `frames` |
+| Parts | `lib ...`: the component database, searched in the engineer's order of choice, grown from LCSC, audited; `lib pins`: where the pins of a symbol end |
+| Schematic | `hwdesign/schematic`: a sheet planned and checked as data, drawn through the bridge and read back; `netlist show` / `netlist compare`: sheets, board and plan pin by pin without Altium |
+| Board | `hwdesign/layout`: placement, routing, ground, silkscreen planned on the saved board and judged before they are placed; `review board`: the saved board measured against the engineer's limits; `patch board-texts` |
+| Live Altium | `altium ...` (status, cross-check, style check) and `hwdesign/live_safe.py`: guarded steps that prove their own result |
+| After the engineer has made outputs | `fab review`: Gerber and drill files read back for what a rule check does not show |
+
+The two Altium tools complement each other: `eda-agent` acts inside a running Altium session, `hwdesign` knows how this engineer's designs are built, plans the work as data and verifies the result. Neither supplies engineering judgement.
+
+Reading needs only the Python standard library. Packages are needed where named in `hwdesign/README.md`: `pywin32` (block frames), `openpyxl` (component database), `numpy` (routing and silkscreen kits).
 
 Never claim a tool action succeeded unless it was actually run and its output inspected.
