@@ -7,11 +7,14 @@
     report = boardreview.review_board(plan.as_board(board, router), limits)       # judged before it is sent
     change = plan.difference(board, router)                    # what to delete and place on the saved board
 
+    ground.tie_to_plane(router, board, "C7.2")                 # a lone ground pad tied to the plane
+    ground.stitch(router, board, surface, commit=True)         # stitching vias where both layers are solid
+
     surface = silk.Surface(board, side="top")                  # what a text must keep clear of
     placer = silk.Placer(surface, fixed=silk.texts_of(board))  # pin names and titles stay where they are
     rows = silk.placements(placer.run(silk.designator_jobs(board)))
     report = boardreview.review_board(silk.with_texts(board, rows), limits)       # judged before it is sent
 
-``route``, ``world`` and ``silk`` need numpy (scipy is used when installed); ``plan`` needs nothing beyond the
+``route``, ``world``, ``ground`` and ``silk`` need numpy (scipy is used when installed); ``plan`` needs nothing beyond the
 standard library.
 """

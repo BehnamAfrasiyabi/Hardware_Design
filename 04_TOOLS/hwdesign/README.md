@@ -602,6 +602,7 @@ structures, not faults.
 |---|---|
 | `layout/world.py` | `build(board, clearance=…, default_width=…, via_size=…, via_hole=…)`: a routing world from a board read with `pcbgeom.read_board`: outline and cut-outs, pads with their nets, bodies of small parts closed to other nets, existing copper (`copper=True`), boxes without copper, widths per net. |
 | `layout/route.py` | `Router`: `route_net(net)` searches a net on the grid with corners of 45 degrees and as few vias as the cost allows; `draw(net, layer, points, width)` takes a track drawn by hand and refuses it when it breaks a clearance; `Pen` writes such a track as steps (`go("E", x=…)`, `go("NE", y=…)`). |
+| `layout/ground.py` | `model(router, board)`: where the pours of both layers can be, their connected groups, and the pads of the ground net the main group does not reach; `tie_to_plane(router, board, pad)`: a short top track from such a pad to a via in solid bottom pour, a web of solder mask away from every pad; `stitch(router, board, surface)`: stitching vias on a staggered grid, only where both layers are solid pour, clear of parts, print, openings and edges. |
 | `layout/plan.py` | `as_board(board, router)`: the plan as a board, so that `review board` measures it before it exists; `difference(board, router)`: what to delete and what to place, leaving what is already there; `payload(...)`: the rows the bridge places, in mil. |
 
 The order of work: read the saved board, build the world, route or draw, review the plan (`boardreview.review_board`
