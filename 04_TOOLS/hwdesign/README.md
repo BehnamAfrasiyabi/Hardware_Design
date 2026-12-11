@@ -33,6 +33,8 @@ component library (.DbLib + .xlsx) ──► parts index: pick parts the enginee
   kinds of command need a package: `frames write` needs `pywin32` on Windows
   (`py -m pip install pywin32`), and the `lib` commands that change the component database (`add`,
   `set`, `prefer`, `refresh`, `audit --count`) need `openpyxl` (`py -m pip install openpyxl`).
+- The routing kit (`hwdesign/layout`) needs `numpy` (`py -m pip install numpy`); nothing else of the
+  package does.
 - Altium Designer is not needed for anything except the `altium` commands. The tools read the files as
   saved on disk.
 - Read-only, with two exceptions. `frames write` adds block frames, titles and notes to a `.SchDoc`
@@ -140,6 +142,8 @@ machines, make it its own **private** repository; do not add it to this one.
 | `lib sync-dblib` | Make the DbLib offer every sheet of the workbook as a table. |
 | `fab review <folder> [--min-ring] [--paste-to-hole] [--mask-web] [--via-max]` | Check the Gerber and NC drill files under a folder: outline, annular rings, paste and mask round holes. Exit code 3 on a finding. |
 | `review board <board.PcbDoc> [--brief <brief.json>] [--limit name=value …] [--only <check>]` | Measure a saved board against the engineer's limits, as a reviewer looks after the rule check. Exit code 3 when something is to correct. |
+| `netlist show <source> [--net <name>] [--part <designator>]` | The nets of a project's sheets (`.PrjPcb`), of one sheet (`.SchDoc`), of a board (`.PcbDoc`) or of a planned list (`.json`); or the net of every pin of one part. |
+| `netlist compare <first> [<second>] [--ignore-names]` | Where two of those differ, pin by pin; a project alone: its sheets against its board. Exit code 3 on a difference. |
 | `brief new <file> --name <project> [--preset <class>]` | Write a design brief: every decision open, or proposed from the defaults of a class of board. |
 | `brief check <file> [--for schematic\|pcb]` | List the decisions still open or only proposed. Exit code 3 until the stage can start. |
 | `brief set <file> <id> [--value …] [--status …] [--note …]` / `brief confirm <file> [ids…\|--all]` / `brief limit <file> name=value …` / `brief show <file>` | Write a decision; turn confirmed proposals into decisions; set limits of the board review; print the brief as Markdown. |
@@ -521,6 +525,7 @@ ones from `--limit name=value`, the rest from the defaults in `boardreview.py`.
 | Group | What is reported |
 |---|---|
 | `via_hole`, `track_width`, `clearance` | Holes, tracks and gaps below the limits. A part whose own clearance rule on the board allows less (a fine-pitch package) is measured with that rule. |
+| `unrouted` | A net whose pads are not all joined by copper: the groups of pads are named. Tracks, arcs, fills and regions of the net are followed, vias and through-hole pads join the layers. A net that has a pour is taken as joined by it (`pour_nets`). |
 | `via_at_pad` | A via in, touching or nearer than the limit to a soldered pad, of any net. |
 | `track_between_pads` | A track of another net between the two pads of a small part. |
 | `corner`, `off_angle`, `short_segment` | Corners sharper than a right angle, right angles, segments off the 45-degree grid, stray pieces shorter than 0.2 mm that end on nothing. |
@@ -534,9 +539,56 @@ ones from `--limit name=value`, the rest from the defaults in `boardreview.py`.
 The notes list the tightest gaps, the parts nearest the edge, the tallest parts, the parts without a height and
 the mounting holes: a reviewer reads them even when nothing is reported.
 
-Not measured: connectivity and pours (the rule check does that), currents of single branches, heat, whether a
-mark means what it should, anything about the enclosure beyond the height zones and screw heads given in the
-brief. The reader takes pad shapes as rectangles or ovals and text as its stored box.
+Not measured: the copper of pours (it is not rebuilt here: whether a pour reaches every pad of its net is the
+rule check's answer), currents of single branches, heat, whether a mark means what it should, anything about the
+enclosure beyond the height zones and screw heads given in the brief. The reader takes pad shapes as rectangles
+or ovals and text as its stored box.
+
+## Net lists
+
+`altium/netlist.py` builds net lists from saved files, without Altium and without compiling the project:
+
+- **one sheet**: wires, T junctions, junctions on crossings, pin ends, net labels, power ports, ports, sheet
+  entries (`sheet_netlist`);
+- **the sheets of a project** joined by its net identifier scope (`project_netlist`, `join_sheets`): hierarchical
+  (a sheet entry is the port of that name on the sheet below; power ports global, net labels local), strict, flat,
+  global, or Altium's automatic choice from the contents;
+- **a board**: the net of every pad of every part (`board_netlist`);
+- **a planned list**: a JSON file `{net: ["R1.1", ...]}` written before the sheet is drawn.
+
+`netlist compare` relates the nets of two sources by the pins they share and says what differs in words that can be
+acted on: a net with other pins (which pins, on which side), a net of one side that is two on the other, two that
+are one, a net or a part that one side lacks, another footprint. A net that carries two names on the sheets (a port
+and a label) is not reported when the board uses the other one, and generated names (`NetR1_2`) are never compared.
+
+```
+hwd netlist compare project.PrjPcb                 # sheets against the board of the project
+hwd netlist compare planned.json project.PrjPcb    # what was drawn against what was planned
+hwd netlist show project.PrjPcb --part U5          # the net of every pin of U5
+```
+
+It takes about two seconds on a project of ten sheets, so it is run after every sheet and before and after every
+transfer to the board, instead of once at the end. It compares nets, pins, parts and footprints. Parameters,
+classes and rooms are compared by Altium only (Design > Import Changes), which stays the last word before a release.
+
+Not resolved, and said in the notes when a sheet uses them: signal harnesses, buses, off-sheet connectors,
+repeated sheets (multi-channel), hidden power pins. On such a project the differences reported are those
+structures, not faults.
+
+## Routing kit
+
+`hwdesign/layout` holds what a route is planned with before anything is drawn in Altium. It needs `numpy`
+(`scipy` is used when installed, and is not required).
+
+| Module | What it gives |
+|---|---|
+| `layout/world.py` | `build(board, clearance=…, default_width=…, via_size=…, via_hole=…)`: a routing world from a board read with `pcbgeom.read_board`: outline and cut-outs, pads with their nets, bodies of small parts closed to other nets, existing copper (`copper=True`), boxes without copper, widths per net. |
+| `layout/route.py` | `Router`: `route_net(net)` searches a net on the grid with corners of 45 degrees and as few vias as the cost allows; `draw(net, layer, points, width)` takes a track drawn by hand and refuses it when it breaks a clearance; `Pen` writes such a track as steps (`go("E", x=…)`, `go("NE", y=…)`). |
+| `layout/plan.py` | `as_board(board, router)`: the plan as a board, so that `review board` measures it before it exists; `difference(board, router)`: what to delete and what to place, leaving what is already there; `payload(...)`: the rows the bridge places, in mil. |
+
+The order of work: read the saved board, build the world, route or draw, review the plan (`boardreview.review_board`
+on `plan.as_board`), then place only the difference through the bridge and review the saved board again. A fault
+found in the plan costs seconds; found on the board it costs a round through Altium.
 
 ## Design brief and design run
 

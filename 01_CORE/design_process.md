@@ -18,7 +18,7 @@ The run is the same in every project. `hwd flow status <state>` prints it with i
 |---|---|---|---|
 | Brief | engineer and designer together | Requirements and every decision the design needs are closed in the design brief | `hwd brief check` says READY, and the engineer says "start" |
 | Library | designer | Every part is in the reference library with symbol, footprint, 3D body and its source data | library audit clean; new models compared with their data sheets |
-| Schematic | designer | The netlist is planned as data, the sheets are drawn from it, on the engineer's template | compiled netlist equals the plan, ERC clean, sheets reviewed |
+| Schematic | designer | The netlist is planned as data, the sheets are drawn from it, on the engineer's template | `hwd netlist compare <plan> <project>` shows no difference, ERC clean, sheets reviewed |
 | Placement | designer | Outline and mechanics in, rules set from the brief, parts placed | board review: no gap, edge, height or side finding |
 | Routing | designer | Routed with the widths of the brief, ground poured and stitched | DRC clean; board review: nothing to correct |
 | Silkscreen | designer | Designators, pin names, titles, marks, graphics | board review: no text on a pad, every pin name at its net |
@@ -31,12 +31,12 @@ Three things belong to the engineer: closing the brief, saying "start", and the 
 
 1. **The brief comes first.** `hwd brief new <file> --preset <class>` writes it with every decision open, or proposed from the engineer's defaults for that class of board (`01_CORE/design_defaults.json`). A proposal counts only after he has confirmed it. A decision is closed in one of three ways: agreed, left to the designer, not applicable. The list of decisions is the list of things that have cost a correction when left open; add to it when a new one is found.
 2. **Design as data.** The netlist, the placement, the routes and the texts are files before they are drawings. They are checked as files (pins, gaps, angles, connectivity), drawn once, and the saved document is read back and compared with them.
-3. **Local and offline first.** A file read from disk answers in a second and cannot hang. Readers, reviews and comparisons work on saved files (`hwd inspect`, `hwd review board`, `hwd fab review`, `hwd frames check`, `hwd check`). The live link to Altium is for what only Altium can do: placing, the transfer to the board, pours, its own rule checks, its outputs. Before the first call of a session read `04_TOOLS/eda-agent/README.md`: every trap met so far is there.
+3. **Local and offline first.** A file read from disk answers in a second and cannot hang. Readers, reviews and comparisons work on saved files (`hwd inspect`, `hwd netlist`, `hwd review board`, `hwd fab review`, `hwd frames check`, `hwd check`). The live link to Altium is for what only Altium can do: placing, the transfer to the board, pours, its own rule checks, its outputs. Before the first call of a session read `04_TOOLS/eda-agent/README.md`: every trap met so far is there.
 4. **Check at the gate.** `hwd review board <PcbDoc> --brief <brief>` takes seconds: run it after placement, after routing and after the silkscreen, not once at the end. A finding is corrected, or accepted with a reason that is written down.
 5. **State on disk.** The brief, the state of the run (`hwd flow`), the plan files and the notes live with the project. Nothing that matters lives only in an interpreter or in a conversation: either is lost without warning. After a lost session `hwd flow status` says where the run stands.
 6. **A change reopens what it touches.** When the engineer changes a sheet or a decision, `hwd flow reopen <state> <gate>` reopens that gate and the passed ones behind it. They are passed again by new evidence.
 7. **The engineer's own edits are the authority.** A board or sheet he has edited by hand is the reference from then on; a change is applied to it as a difference and his edits are read as corrections of style (`03_SKILLS/05_pcb_design`, step 14).
-8. **In sync at the end of every change.** Update PCB shows no difference, from the sheet and from the board (`PCB.SYNC_WITH_SCHEMATIC`).
+8. **In sync at the end of every change.** `hwd netlist compare <project.PrjPcb>` shows no difference in nets, pins, parts and footprints (two seconds, on the saved files), and Update PCB in Altium shows none either, from the sheet and from the board (`PCB.SYNC_WITH_SCHEMATIC`).
 9. **Review as someone else.** The last stage before the hand-over is a review by the designer in the role of a senior reviewer who did not make the design and wants to find its faults: electrical, layout, mechanical, assembly. Measured checks first, then eyes on pictures, area by area (`03_SKILLS/11_senior_review`).
 10. **Measure the run.** The state file keeps the time of every gate. After the run, the stage that took longest and every fault that was found late are turned into a tool, a default or a decision of the brief.
 
@@ -68,8 +68,8 @@ When he has made fabrication files himself, `hwd fab review <folder>` on them is
 |---|---|---|
 | Brief, run state | `hwd brief`, `hwd flow` | |
 | Library | `hwd lib ...` | offline edits of footprints (pads, mask, paste, 3D) |
-| Schematic | readers, `hwd frames`, `hwd check`, `hwd patterns`, `hwd sheets` | planning model of a sheet, drawing it through the bridge, offline netlist of a sheet, comparison with the compiled netlist |
-| Board | `hwd review board`, `hwd fab review`, readers | board model, placement checks, routing kit with its audits, ground and stitching, silkscreen placer, pushing a plan as a difference |
+| Schematic | readers, `hwd frames`, `hwd check`, `hwd patterns`, `hwd sheets`, `hwd netlist` (net lists of sheets, of a board and of a plan, and their comparison) | planning model of a sheet, drawing it through the bridge |
+| Board | `hwd review board` (with the connectivity of every net), `hwd fab review`, readers, the routing kit `hwdesign/layout` (world, search, drawn tracks, the plan as a board, its difference) | placement helper, ground and stitching, silkscreen placer, pushing a plan through the bridge |
 | Live link | `hwd altium ...`, known traps in `04_TOOLS/eda-agent/README.md` | guarded save with read-back, rule health, reading the change order, running OutJobs and closing what they open |
 
 Bringing the right-hand column in, generic and tested, is the next work on this repository: until then a second run pays for those tools again.

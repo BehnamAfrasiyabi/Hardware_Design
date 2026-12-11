@@ -30,6 +30,7 @@ from . import patterns as patterns_module
 from . import profile as profile_module
 from . import sheets as sheets_module
 from . import suppliers as suppliers_module
+from .altium import netlist as netlist_module
 from .altium import read_dblib, read_pcbdoc, read_prjpcb, read_schdoc
 from .check import check_project, render_check
 from .workspace import (
@@ -1405,6 +1406,53 @@ def command_fab_review(arguments) -> int:
     return 3 if report["problems"] else 0
 
 
+def command_netlist_show(arguments) -> int:
+    loaded = netlist_module.load(arguments.source)
+    nets = {name: pins for name, pins in loaded["nets"].items() if len(pins) > 1}
+    if arguments.part:
+        wanted = arguments.part
+        rows = sorted(
+            ((pin.partition(".")[2], name) for name, pins in loaded["nets"].items() for pin in pins if pin.partition(".")[0] == wanted),
+            key=lambda row: netlist_module._natural(row[0]),
+        )
+        if arguments.json:
+            _print_json({"part": wanted, "pins": [{"pin": pin, "net": name} for pin, name in rows]})
+            return 0
+        if not rows:
+            print(f"{wanted} has no pin on a net in {loaded['name']}", file=sys.stderr)
+            return 2
+        print(f"{wanted} in {loaded['name']}:")
+        for pin, name in rows:
+            print(f"  {pin:<6} {name}")
+        return 0
+    if arguments.net:
+        missing = [name for name in arguments.net if name not in nets]
+        if missing:
+            print(f"no such net in {loaded['name']}: {', '.join(missing)}", file=sys.stderr)
+            return 2
+        nets = {name: nets[name] for name in arguments.net}
+    if arguments.json:
+        _print_json({"name": loaded["name"], "kind": loaded["kind"], "nets": nets, "aliases": loaded.get("aliases", {}), "notes": loaded["notes"]})
+        return 0
+    parts = "" if loaded["parts"] is None else f", {len(loaded['parts'])} parts"
+    print(f"{loaded['name']}: {len(nets)} nets{parts}" + (f", scope {loaded['scope']}" if loaded.get("scope") else ""))
+    for name in sorted(nets, key=netlist_module._natural):
+        also = loaded.get("aliases", {}).get(name)
+        print(f"  {name}" + (f" (also {', '.join(also)})" if also else "") + f": {' '.join(nets[name])}")
+    for note in loaded["notes"]:
+        print(f"  note: {note}")
+    return 0
+
+
+def command_netlist_compare(arguments) -> int:
+    report = netlist_module.compare_sources(arguments.first, arguments.second, names=not arguments.ignore_names)
+    if arguments.json:
+        _print_json(report)
+    else:
+        print(netlist_module.render_comparison(report), end="")
+    return 3 if report["problems"] else 0
+
+
 def _parse_value(text: str):
     """A value given on the command line: JSON when it reads as JSON (numbers, lists, objects), else the text."""
     try:
@@ -1878,6 +1926,19 @@ def build_parser() -> argparse.ArgumentParser:
     review_board.add_argument("--only", action="append", metavar="CHECK", help="show only this kind of finding (repeatable)")
     review_board.add_argument("--examples", type=int, default=6, help="findings printed per kind (default 6)")
     review_board.set_defaults(handler=command_review_board)
+
+    netlist = commands.add_parser("netlist", help="net lists without Altium: of sheets, of a board, and where two of them differ")
+    netlist_commands = netlist.add_subparsers(dest="subcommand", metavar="<action>")
+    netlist_show = netlist_commands.add_parser("show", parents=[common], help="the nets of a project (.PrjPcb), a sheet (.SchDoc), a board (.PcbDoc) or a list (.json)")
+    netlist_show.add_argument("source")
+    netlist_show.add_argument("--net", action="append", metavar="NAME", help="only this net (repeatable)")
+    netlist_show.add_argument("--part", metavar="DESIGNATOR", help="the net of every pin of this part")
+    netlist_show.set_defaults(handler=command_netlist_show)
+    netlist_compare = netlist_commands.add_parser("compare", parents=[common], help="where two net lists differ; a project alone: its sheets against its board. Exit code 3 on a difference")
+    netlist_compare.add_argument("first", help=".PrjPcb, .SchDoc, .PcbDoc or .json")
+    netlist_compare.add_argument("second", nargs="?", help="the other source; left out with a project: the board of that project")
+    netlist_compare.add_argument("--ignore-names", action="store_true", help="compare pins only, not the names of the nets")
+    netlist_compare.set_defaults(handler=command_netlist_compare)
 
     brief = commands.add_parser("brief", help="the design brief: what is agreed before the design starts")
     brief_commands = brief.add_subparsers(dest="subcommand", metavar="<action>")

@@ -212,6 +212,34 @@ TOOLS = [
         ),
     },
     {
+        "name": "netlist_compare",
+        "description": (
+            "Compare two net lists without Altium, pin by pin: the sheets of a project (.PrjPcb) or one sheet (.SchDoc), "
+            "a board (.PcbDoc), or a planned list (.json). With a project alone, its sheets are compared with its board: "
+            "parts on one side only, other footprints, nets with other pins, nets split or merged. Run it after a sheet is "
+            "drawn (against the planned list) and before and after every transfer to the board. Parameters, classes and "
+            "rooms are not compared: Altium's own comparison stays the last word before a release."
+        ),
+        "inputSchema": _schema(
+            {
+                "first": {**_TEXT, "description": "Full path of a .PrjPcb, .SchDoc, .PcbDoc or .json."},
+                "second": {**_TEXT, "description": "The other source; leave out with a project to use its board."},
+            },
+            ["first"],
+        ),
+    },
+    {
+        "name": "netlist_show",
+        "description": "The nets of a project's sheets, of one sheet, of a board or of a planned list; or the net of every pin of one part.",
+        "inputSchema": _schema(
+            {
+                "source": {**_TEXT, "description": "Full path of a .PrjPcb, .SchDoc, .PcbDoc or .json."},
+                "part": {**_TEXT, "description": "Designator: list the net of each of its pins instead of all nets."},
+            },
+            ["source"],
+        ),
+    },
+    {
         "name": "brief_check",
         "description": (
             "List the decisions of a project's design brief that are still open or only proposed. A design starts "
@@ -316,6 +344,16 @@ def _command_line(name: str, arguments: Dict[str, Any]) -> List[str]:
         line = ["review", "board", str(arguments["board"])]
         if arguments.get("brief"):
             line += ["--brief", str(arguments["brief"])]
+        return line
+    if name == "netlist_compare":
+        line = ["netlist", "compare", str(arguments["first"])]
+        if arguments.get("second"):
+            line.append(str(arguments["second"]))
+        return line
+    if name == "netlist_show":
+        line = ["netlist", "show", str(arguments["source"])]
+        if arguments.get("part"):
+            line += ["--part", str(arguments["part"])]
         return line
     if name == "brief_check":
         line = ["brief", "check", str(arguments["brief"])]
