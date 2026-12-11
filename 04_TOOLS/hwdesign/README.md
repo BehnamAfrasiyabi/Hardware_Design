@@ -735,7 +735,7 @@ Client configuration formats change; check the client's own documentation if a s
 
 ## Verification status
 
-- 279 automated tests. 272 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
+- 377 automated tests. 370 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
   and use a stand-in for eda-agent, so they need no real project, no library, no network and no Altium
   (22 of them write a workbook and are skipped where `openpyxl` is missing; one writes through
   Windows' structured storage and is skipped where `pywin32` is missing); 7 run the readers against
@@ -748,6 +748,24 @@ Client configuration formats change; check the client's own documentation if a s
   the NC drill report (12 of 12 hole sizes, 626 of 626 holes), the pick-and-place file (footprint, side
   and rotation equal for 74 of 74 parts) and the bill of materials (comment, part number, manufacturer
   and package equal for 74 of 74 parts).
+- The kits of a design were measured on one real two-layer design (ten sheets, 172 parts, 97 nets) and partly on
+  others; none of that data is in the repository:
+  - net lists: the sheets against the board of that design, no difference; the sheets against the board of a
+    second design of 196 nets, no difference in nets (three parts without a footprint). Four older designs use
+    structures the reader does not resolve (repeated sheets, harnesses, hidden power pins) and are reported so.
+  - symbols: 1179 symbols of the engineer's libraries read with the same pin geometry as an index made earlier
+    through Altium; all 27 000 rows of the component database find their symbol.
+  - planning: the ten sheets of that design, written as plans, are built and checked in 0.1 s; the planned list
+    differs from today's sheets in exactly the two places the design was changed afterwards.
+  - routing and ground: a net removed from the saved board and searched again without a clearance finding; no
+    ground pad outside the main pour group on the finished board.
+  - silkscreen: 158 of 159 designators placed in 9 s with no silkscreen finding of the board review (the one left
+    has no room on the hand-finished board either); the glyph tables agree with the text boxes Altium saved to
+    0.03 mm.
+  - offline patch: all 461 text records of the saved board are found and read; the write itself is tested on
+    synthetic boards only.
+  - drawing through the bridge and the guarded live steps are tested against a bridge played by the tests. Their
+    requests are those of the first run; in this form they have not yet been run against Altium.
 - Live link, with Altium Designer 26.7.1 and eda-agent 0.8.1, on a sixth real project that is not in
   the corpus: `altium crosscheck` found Altium and the readers in full agreement. Comment, footprint
   and library reference were equal for 116 of 116 components, 369 of 369 pin names were equal, and 330
@@ -821,6 +839,13 @@ as the projects given; no rule has engineering authority until the engineer appr
 
 ## Known limits
 
+- The net list reader does not resolve signal harnesses, buses, off-sheet connectors, repeated sheets and hidden
+  power pins; it names them in its notes. Parameters, classes and rooms are compared by Altium only.
+- The routing kit is for two-layer boards on a 0.1 mm raster; the ground model is a model: Altium's pours and its
+  rule check stay the judges. The silkscreen kit places text at 0, 90, 180 and 270 degrees and knows two stroke
+  fonts; a part that does not fill its box needs its body given (`body_shapes`, `open_parts`).
+- An offline patch needs the document closed in Altium; a document that is open there is written over at the next
+  save. Text places are not patched offline: the bridge writes them.
 - Circuit patterns need a board file. A schematic-only project yields style observations but no netlist.
 - The sheet catalogue describes sheets; it does not copy them. Bringing a sheet into a new project is
   done in Altium or through the bridge, and the reused circuit still has to be re-checked.

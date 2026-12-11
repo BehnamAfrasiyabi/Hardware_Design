@@ -21,9 +21,17 @@ A design run is kept in step: the brief of what is agreed before the start, the
 gates of the run with their evidence, and a review of the saved board against the
 engineer's limits, as a senior reviewer looks at it after the rule check.
 
-Reading needs only the Python standard library (Python 3.9+). Two writers need
-a package, imported where they are called: block frames into a schematic sheet
-(``pywin32``) and the component database's workbook (``openpyxl``).
+A design is made as data before it is drawn: net lists of sheets, board and plan
+compared without Altium (``altium.netlist``), a sheet planned from the symbols of
+the library and drawn through the bridge (``schematic``), copper, ground and
+silkscreen planned on the saved board (``layout``), the few fields the bridge
+cannot write patched into the closed file (``patch``), and guarded steps on the
+live board (``live_safe``).
+
+Reading needs only the Python standard library (Python 3.9+). Packages are
+imported where they are needed: block frames into a schematic sheet
+(``pywin32``), the component database's workbook (``openpyxl``), the routing and
+silkscreen kits (``numpy``; ``scipy`` when installed).
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

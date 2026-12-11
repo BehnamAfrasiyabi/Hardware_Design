@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.7.0 - 2026-12-11
+- The kits a design is made with are in the repository, generic and tested, so that a run starts from tools instead
+  of writing them (`hwdesign` 0.5.0; 377 tests). What each does and how it was measured is in
+  `04_TOOLS/hwdesign/README.md`:
+  - `netlist show` / `netlist compare` (`altium/netlist.py`): net lists of saved sheets joined by the project's net
+    identifier scope, of a board and of a planned list, compared pin by pin in about two seconds without Altium. A
+    difference is said in words that can be acted on (other pins, a net split or merged, pins that changed places,
+    a part or footprint one side lacks). Structures it does not resolve are named in the notes.
+  - `hwdesign/schematic`: symbol geometry from `.SchLib` files (`altium/schlib.py`, `lib pins`), the planning model
+    of a sheet (`Plan`, `TopPlan`, `Catalog`) with `check()` against the net list written down for it, the planned
+    sheets joined into one list, and the sheet drawn through the bridge and read back after the parts and after the
+    wiring.
+  - `hwdesign/layout`: the routing kit (`world`, `route`, `plan`), ground (`ground.py`: the model of the pours, ties
+    from lone pads, stitching vias) and the silkscreen kit (`silk.py`: text sizes from measured glyph tables, the
+    surface a text must keep clear of, the designator placer). Every plan is a board the review can judge before
+    anything is placed. numpy is needed; scipy is used when installed.
+  - `review board` also follows the copper of every net and names the pads it leaves apart (`unrouted`).
+  - `hwdesign/patch` and `patch board-texts`: the fields of board texts the bridge cannot write (angle, height,
+    stroke font, TrueType font, inverted rectangle), written in place into a closed file, copied first and read back.
+  - `hwdesign/live_safe.py`: the traps of the bridge as code: tools that are refused, a save that is read back,
+    rules without a descriptor, the rule check as counts, copper placed in batches, the state of the transfer.
+- The engineer makes the outputs himself: the run ends with the hand-over of the reviewed, saved design
+  (`PROCESS.OUTPUTS_BY_ENGINEER`, stage `handover` of `flow`). An output is made only when he names it.
+- Machine assembly: parts keep 5 mm from the two opposite edges the conveyor holds and the edge distance of the
+  class from the other two (`PCB.CONVEYOR_SIDES`, decision `assembly.conveyor_sides` of the brief, check
+  `conveyor_side` of the board review with the free strip of every side in its notes).
+- Skills `04_altium_schematic` and `05_pcb_design` say how the kits are used, step by step; `AI_INSTRUCTIONS.md`
+  names them in the design run. MCP tools `netlist_compare` and `netlist_show`.
+- Still outside the repository: a placement helper for small parts beside the pins they serve, an empty sheet on
+  the engineer's template, restarting Altium with the bridge.
+
 ## 0.6.0 - 2026-12-11
 - The design run is written down: `01_CORE/design_process.md`. A brief closed with the engineer, his word to start,
   schematic, board, the designer's own review, outputs chosen at the end. It says why (what a first run lost its

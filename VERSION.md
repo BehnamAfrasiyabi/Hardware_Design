@@ -1,10 +1,10 @@
 # Version
 
-- Repository version: 0.6.0
-- Status: Design-memory tools, a live link to Altium and component-database tools added; the style profile holds 35 rules, all stated by the engineer (six on schematic sheets, nine on parts and the library, fifteen on the board, five on the process), and no mined convention is approved yet; drawing through the bridge was exercised on one private project, not validated; the database tools were tried on the engineer's own library; a review of fabrication files (Gerber, drill) was added and run on one private two-layer board; the design run (brief, gates, the designer's own review) was written down after that board, with a board review that was run on it and on six earlier boards of the engineer; the drawing and routing kits of that run are not in the repository yet
+- Repository version: 0.7.0
+- Status: Design-memory tools, a live link to Altium and component-database tools; the style profile holds 35 rules, all stated by the engineer (six on schematic sheets, nine on parts and the library, fifteen on the board, five on the process), and no mined convention is approved yet. The design run (brief, gates, the designer's own review, hand-over; the outputs are the engineer's) is written down. The kits a design is made with are in the repository, each with tests: net lists of sheets, board and plan and their comparison; the planning model of a sheet and its drawing through the bridge; the routing kit, ground and stitching; the silkscreen placer; offline patches of board texts; guarded steps on the live board. They were measured on one private two-layer design of ten sheets, 172 parts and 97 nets (and the net lists on a second one of 196 nets); the drawing and the guarded steps are tested against a bridge played by the tests, their live use was exercised in the first run in their earlier, private form.
 - Date: 2026-12-11
-- Format: Markdown-first, vendor-neutral, with Python tools that need only the standard library for reading. Two writers need a package: `frames write` needs `pywin32` on Windows, and the commands that change the component database need `openpyxl`.
-- Tools: `hwdesign` 0.3.0 (`04_TOOLS/`), Draft.
+- Format: Markdown-first, vendor-neutral, with Python tools that need only the standard library for reading. `frames write` needs `pywin32` on Windows, the commands that change the component database need `openpyxl`, the routing and silkscreen kits need `numpy` (`scipy` when installed).
+- Tools: `hwdesign` 0.5.0 (`04_TOOLS/`), Draft.
 
 MAJOR: incompatible core workflow or skill contract changes. MINOR: new skills/domains/templates or significant compatible capability. PATCH: corrections and clarifications.
 

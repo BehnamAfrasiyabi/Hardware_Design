@@ -36,6 +36,15 @@ How to draw them:
 3. Look at Altium's own print of the sheet (PDF): no note wrapped or clipped, no frame over a part, a wire or a label. Then save the sheet in Altium.
 4. `python 04_TOOLS/hwd.py frames check <sheet.SchDoc>` must report no violation: every part inside a blanket, every blanket with its grey title at the top-left.
 
+## With the tools of this repository
+The sheet is data first; the drawing follows it. Module `hwdesign/schematic` (see `04_TOOLS/hwdesign/README.md`, "Schematic kit").
+
+1. Read the symbols: `hwd lib pins <library.SchLib> <symbol>` prints where each pin ends. `Catalog.load(workbook, libraries=[...], kinds={...})` gives every row of the database library its symbol geometry.
+2. Write one function per sheet that builds a `Plan`: parts placed on the 100 mil grid (`add`, or `add_at` to put a pin on a point), wires from pin to pin (`"U1.VIN"`), rails, grounds, labels, sheet ports, No-ERC marks, frames and notes. Write down the net list the sheet must make (`expect`), from the calculations and the data sheets, not from the drawing.
+3. `Plan.check()` after every change (milliseconds): the geometry against `expect`, shorts between names, open pins, wires off the grid or outside the sheet. `check_all(plans)` for the whole design; `save_planned(plans, planned.json)` writes the list of the project.
+4. Draw only a plan without problems: `draw.draw_sheet(plan, call, save, sheet_path, dblib_path)` places the parts, reads the saved sheet back (`check_parts`), wires it and reads it back again (`check_netlist`). It stops at the first difference.
+5. After every sheet and at the end: `hwd netlist compare planned.json <project.PrjPcb>` shows no difference; then ERC in Altium. A later change of a sheet is made in the plan first, then on the sheet, and compared again.
+
 ## Deliverables
 Native project/schematic files; sheet hierarchy map; component/library provenance; pin-map checklist; BOM parameter check; ERC report and exception register; change summary; unresolved issues.
 
