@@ -69,7 +69,7 @@ When he has made fabrication files himself, `hwd fab review <folder>` on them is
 | Brief, run state | `hwd brief`, `hwd flow` | |
 | Library | `hwd lib ...` | offline edits of footprints (pads, mask, paste, 3D) |
 | Schematic | readers, `hwd frames`, `hwd check`, `hwd patterns`, `hwd sheets`, `hwd netlist` (net lists of sheets, of a board and of a plan, and their comparison) | planning model of a sheet, drawing it through the bridge |
-| Board | `hwd review board` (with the connectivity of every net), `hwd fab review`, readers, the routing kit `hwdesign/layout` (world, search, drawn tracks, the plan as a board, its difference) | placement helper, ground and stitching, silkscreen placer, pushing a plan through the bridge |
+| Board | `hwd review board` (with the connectivity of every net), `hwd fab review`, readers, the routing kit and the silkscreen kit `hwdesign/layout` (world, search, drawn tracks, the plan as a board, its difference; text sizes, the surface, the designator placer), `hwd patch board-texts` | placement helper, ground and stitching, pushing a plan through the bridge |
 | Live link | `hwd altium ...`, known traps in `04_TOOLS/eda-agent/README.md` | guarded save with read-back, rule health, reading the change order, running OutJobs and closing what they open |
 
 Bringing the right-hand column in, generic and tested, is the next work on this repository: until then a second run pays for those tools again.

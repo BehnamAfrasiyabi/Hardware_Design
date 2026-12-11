@@ -1453,6 +1453,45 @@ def command_netlist_compare(arguments) -> int:
     return 3 if report["problems"] else 0
 
 
+def command_patch_board_texts(arguments) -> int:
+    from .patch import pcbtexts
+    from .patch.storage import PatchError
+
+    board = Path(arguments.board)
+    if not board.is_file():
+        print(f"not found: {board}", file=sys.stderr)
+        return 2
+    job = json.loads(Path(arguments.labels).read_text(encoding="utf-8"))
+    labels = job.get("labels", []) if isinstance(job, dict) else job
+    font_for_all = job.get("all_free_stroke_font") if isinstance(job, dict) else None
+    try:
+        result = pcbtexts.patch_texts(board, labels, side=arguments.side, all_free_stroke_font=font_for_all, dry_run=arguments.dry_run,
+                                      backup_folder=arguments.backup_folder)
+    except PatchError as failure:
+        print(f"error: {failure}", file=sys.stderr)
+        return 2
+    if arguments.json:
+        _print_json(result)
+    else:
+        for entry in result["report"]:
+            if "text" in entry:
+                print(f"  {entry['text']}: {', '.join(entry['changed']) or 'nothing'}")
+            else:
+                print(f"  stroke font {entry['all_free_stroke_font']} for {entry['texts']} free text(s)")
+        for problem in result["problems"]:
+            print(f"  PROBLEM: {problem}")
+        if result["problems"]:
+            print("nothing was written")
+        elif arguments.dry_run:
+            print(f"dry run: {len(result['report'])} change(s) would be written")
+        elif result["written"]:
+            print(f"written: {result['bytes_changed']} byte(s) of the text stream; copy of the file before: {result['backup']}")
+            print("open the board in Altium, look at the texts and save it there")
+        else:
+            print("the texts already have these values: nothing was written")
+    return 3 if result["problems"] else 0
+
+
 def _parse_value(text: str):
     """A value given on the command line: JSON when it reads as JSON (numbers, lists, objects), else the text."""
     try:
@@ -1939,6 +1978,16 @@ def build_parser() -> argparse.ArgumentParser:
     netlist_compare.add_argument("second", nargs="?", help="the other source; left out with a project: the board of that project")
     netlist_compare.add_argument("--ignore-names", action="store_true", help="compare pins only, not the names of the nets")
     netlist_compare.set_defaults(handler=command_netlist_compare)
+
+    patch = commands.add_parser("patch", help="fields of a saved file that the live bridge cannot write; the document must be closed in Altium")
+    patch_commands = patch.add_subparsers(dest="subcommand", metavar="<action>")
+    patch_texts = patch_commands.add_parser("board-texts", parents=[common], help="angle, height, stroke font, TrueType font and inverted rectangle of texts of a .PcbDoc")
+    patch_texts.add_argument("board", help="the saved .PcbDoc, closed in Altium")
+    patch_texts.add_argument("--labels", required=True, help="JSON file: a list of labels, or {\"labels\": [...], \"all_free_stroke_font\": \"sans_serif\"}")
+    patch_texts.add_argument("--side", choices=["top", "bottom"], default="top")
+    patch_texts.add_argument("--dry-run", action="store_true", help="say what would change and write nothing")
+    patch_texts.add_argument("--backup-folder", help="where the copy of the file goes (default: beside the file)")
+    patch_texts.set_defaults(handler=command_patch_board_texts)
 
     brief = commands.add_parser("brief", help="the design brief: what is agreed before the design starts")
     brief_commands = brief.add_subparsers(dest="subcommand", metavar="<action>")

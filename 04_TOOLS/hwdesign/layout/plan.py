@@ -107,3 +107,23 @@ def payload(board: pcbgeom.Board, tracks: List[dict], vias: List[dict]) -> Dict[
         x, y = to_mils(board, via["x"], via["y"])
         via_rows.append({"x": x, "y": y, "size": round(via["diameter"] / 0.0254, 4), "hole_size": round(via["hole"] / 0.0254, 4), "net_name": via["net"]})
     return {"tracks": track_rows, "vias": via_rows}
+
+
+def silk_payload(board: pcbgeom.Board, rows: List[dict], side: str = "top") -> Dict[str, list]:
+    """Placed texts of ``silk.placements`` in the form of the eda-agent tools.
+
+    ``designators``: items of the object-modify tool that move the designator of each part (found by its text) to
+    its place; ``texts``: items of pcb_place_text for the names that are new. The bridge writes the place of a
+    designator and not its angle or size: those are written into the closed file first
+    (``patch.pcbtexts.labels_from_rows``), because the anchor of a turned text is not that of the upright one.
+    """
+    layer = "TopOverlay" if side == "top" else "BottomOverlay"
+    designators, texts = [], []
+    for row in rows:
+        x, y = to_mils(board, row["x"], row["y"])
+        if row["role"] == "designator":
+            designators.append({"object_type": "eTextObject", "scope": "active_doc", "filter": f"Text={row['text']}|IsDesignator=true", "set": f"X={x}|Y={y}"})
+        else:
+            texts.append({"text": row["text"], "x": x, "y": y, "layer": layer, "height": round(row["height"] / 0.0254, 4),
+                          "rotation": row["rotation"], "stroke": round(row["stroke"] / 0.0254, 4)})
+    return {"designators": designators, "texts": texts}

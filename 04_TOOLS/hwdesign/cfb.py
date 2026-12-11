@@ -1,4 +1,4 @@
-"""Read-only reader for Microsoft Compound File Binary (OLE2) containers.
+"""Reader for Microsoft Compound File Binary (OLE2) containers.
 
 Altium stores .SchDoc, .PcbDoc, .SchLib and .PcbLib documents in this
 container format. Only what those documents need is implemented: version 3
@@ -6,13 +6,17 @@ and 4 files, the FAT, DIFAT and mini-FAT chains, and the directory tree.
 
 Stream names are exposed as forward-slash paths, for example
 ``Components6/Data``.
+
+The reader never writes. ``overwrite_stream`` is the one exception in this
+module: it puts new bytes of the same length where a stream's bytes lie, and
+touches nothing else of the file (no directory entry, no allocation table).
 """
 
 from __future__ import annotations
 
 import struct
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 SIGNATURE = bytes.fromhex("D0CF11E0A1B11AE1")
 END_OF_CHAIN = 0xFFFFFFFE
@@ -106,6 +110,51 @@ class CompoundFile:
         if name not in self._streams:
             return b""
         return self.read(name)
+
+    def extents(self, name: str) -> List[Tuple[int, int]]:
+        """Where the bytes of a stream lie in the file: ``(offset, length)`` pieces in the order of the stream."""
+        try:
+            entry = self._streams[name]
+        except KeyError:
+            raise KeyError(f"no stream {name!r} in {self.path.name}") from None
+        remaining = entry["size"]
+        pieces: List[Tuple[int, int]] = []
+        if remaining >= self._mini_stream_cutoff:
+            for sector in self._chain(entry["start"]):
+                if remaining <= 0:
+                    break
+                length = min(self._sector_size, remaining)
+                pieces.append(((sector + 1) * self._sector_size, length))
+                remaining -= length
+        else:
+            container = self._chain(self._entries[0]["start"])    # the sectors that hold the mini stream
+            sector = entry["start"]
+            steps = len(self._minifat) + 1
+            while sector not in (END_OF_CHAIN, FREE_SECTOR) and remaining > 0:
+                if sector >= len(self._minifat) or steps == 0:
+                    raise CompoundFileError(f"broken mini-sector chain in {self.path}")
+                position = sector * self._mini_sector_size
+                holder = container[position // self._sector_size]
+                length = min(self._mini_sector_size, remaining)
+                pieces.append(((holder + 1) * self._sector_size + position % self._sector_size, length))
+                remaining -= length
+                sector = self._minifat[sector]
+                steps -= 1
+        if remaining > 0:
+            raise CompoundFileError(f"stream {name!r} of {self.path.name} is shorter than its directory entry says")
+        return pieces
+
+    def _chain(self, first_sector: int) -> List[int]:
+        sectors = []
+        sector = first_sector
+        remaining = len(self._fat) + 1
+        while sector not in (END_OF_CHAIN, FREE_SECTOR):
+            if sector >= len(self._fat) or remaining == 0:
+                raise CompoundFileError(f"broken sector chain in {self.path}")
+            sectors.append(sector)
+            sector = self._fat[sector]
+            remaining -= 1
+        return sectors
 
     # ---------------------------------------------------------------- internals
 
@@ -205,3 +254,21 @@ class CompoundFile:
                 self._walk(entry["child"], full_name + "/", seen)
             elif entry["type"] == OBJECT_STREAM:
                 self._streams[full_name] = entry
+
+
+def overwrite_stream(path, name: str, data: bytes) -> None:
+    """Put ``data`` where the bytes of stream ``name`` lie. The length must be that of the stream.
+
+    Nothing else of the file is written: the container keeps its structure, so the file cannot be left half
+    rebuilt. The caller keeps a copy and reads the file back (``hwdesign.patch.storage`` does both).
+    """
+    document = CompoundFile(path)
+    if len(data) != document.size(name):
+        raise CompoundFileError(f"stream {name!r} of {document.path.name} is {document.size(name)} bytes long; {len(data)} were given")
+    pieces = document.extents(name)
+    position = 0
+    with open(path, "r+b") as handle:
+        for offset, length in pieces:
+            handle.seek(offset)
+            handle.write(data[position : position + length])
+            position += length

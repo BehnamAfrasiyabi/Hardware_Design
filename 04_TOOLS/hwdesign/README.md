@@ -33,11 +33,11 @@ component library (.DbLib + .xlsx) ──► parts index: pick parts the enginee
   kinds of command need a package: `frames write` needs `pywin32` on Windows
   (`py -m pip install pywin32`), and the `lib` commands that change the component database (`add`,
   `set`, `prefer`, `refresh`, `audit --count`) need `openpyxl` (`py -m pip install openpyxl`).
-- The routing kit (`hwdesign/layout`) needs `numpy` (`py -m pip install numpy`); nothing else of the
-  package does.
+- The routing kit and the silkscreen kit (`hwdesign/layout`) need `numpy` (`py -m pip install numpy`);
+  with `scipy` installed they are several times quicker. Measuring a TrueType text needs `Pillow`.
 - Altium Designer is not needed for anything except the `altium` commands. The tools read the files as
   saved on disk.
-- Read-only, with two exceptions. `frames write` adds block frames, titles and notes to a `.SchDoc`
+- Read-only, with three exceptions (the third: `patch board-texts`, see "Offline patches"). `frames write` adds block frames, titles and notes to a `.SchDoc`
   that is closed in Altium, after copying the file; see "Block frames, titles and notes". The `lib`
   commands named above write the workbook of the component database and its `.DbLib`, after copying
   them; see "Component database". No other tool of this package writes to a file Altium uses.
@@ -144,6 +144,7 @@ machines, make it its own **private** repository; do not add it to this one.
 | `review board <board.PcbDoc> [--brief <brief.json>] [--limit name=value …] [--only <check>]` | Measure a saved board against the engineer's limits, as a reviewer looks after the rule check. Exit code 3 when something is to correct. |
 | `netlist show <source> [--net <name>] [--part <designator>]` | The nets of a project's sheets (`.PrjPcb`), of one sheet (`.SchDoc`), of a board (`.PcbDoc`) or of a planned list (`.json`); or the net of every pin of one part. |
 | `netlist compare <first> [<second>] [--ignore-names]` | Where two of those differ, pin by pin; a project alone: its sheets against its board. Exit code 3 on a difference. |
+| `patch board-texts <board.PcbDoc> --labels <labels.json> [--side] [--dry-run]` | Angle, height, stroke font, TrueType font and inverted rectangle of texts of a board that is closed in Altium: the fields the bridge cannot write. |
 | `brief new <file> --name <project> [--preset <class>]` | Write a design brief: every decision open, or proposed from the defaults of a class of board. |
 | `brief check <file> [--for schematic\|pcb]` | List the decisions still open or only proposed. Exit code 3 until the stage can start. |
 | `brief set <file> <id> [--value …] [--status …] [--note …]` / `brief confirm <file> [ids…\|--all]` / `brief limit <file> name=value …` / `brief show <file>` | Write a decision; turn confirmed proposals into decisions; set limits of the board review; print the brief as Markdown. |
@@ -589,6 +590,46 @@ structures, not faults.
 The order of work: read the saved board, build the world, route or draw, review the plan (`boardreview.review_board`
 on `plan.as_board`), then place only the difference through the bridge and review the saved board again. A fault
 found in the plan costs seconds; found on the board it costs a round through Altium.
+
+## Silkscreen kit
+
+`layout/silk.py` places the printed text of a board as data, before anything is moved in Altium.
+
+| Piece | What it gives |
+|---|---|
+| Text sizes | `stroke_extent(text, height, stroke, font)`: the ink box of a text in Altium's stroke fonts, from measured glyph tables (`layout/stroke_fonts.json`). On a real board of 158 designators it agrees with the boxes Altium saved to 0.03 mm. `truetype_ink` measures a TrueType text with the font file. |
+| `Surface(board, side)` | What a text must keep clear of: mask openings, silk already there (lines, arcs, fills, texts that stay), the board edge and cut-outs, via holes, bodies of parts. `problems(box)` answers in words. `open_parts` names parts whose body may carry text (a module footprint over other parts); `limits` are the distances (`silk_to_pad`, `silk_to_silk`, `silk_to_edge`, `silk_to_hole`). |
+| `Placer(surface, fixed)` | Puts each designator beside its own part: readable, nearer to its part than to any other (by the measure the board review uses), turned as the part lies, a word space from other texts on its line. The text with the fewest free places goes first; one that finds none moves its neighbours. `failed` names what found no place. |
+| `placements`, `with_texts` | The result as rows; the board with those texts, for `boardreview.review_board` to judge the plan. |
+| `plan.silk_payload` | The rows as items for the bridge: X and Y of designators, new free texts. |
+
+Order of work: route first, then build the surface from the saved board, place, review the plan, write. The angle
+of a designator is not a field the bridge writes: either plan with the angles the designators have
+(`designator_jobs(board, rotations="keep")`) or write angles and sizes into the closed file with
+`patch board-texts` and the places through the bridge afterwards.
+
+## Offline patches
+
+`hwdesign/patch` changes the few fields of a saved file that the live bridge cannot write. The document must be
+**closed in Altium** (Altium writes its own copy of an open document over the file at the next save). A patch
+rewrites bytes of fixed length inside one stream, in place: the container is not rebuilt, the file keeps its size.
+The file is copied first and read back afterwards; when anything but the intended stream differs, the copy is put
+back (`patch/storage.py`). Needs nothing beyond the standard library.
+
+`patch board-texts <board.PcbDoc> --labels labels.json` (module `patch/pcbtexts.py`): a label names a text and the
+fields to write.
+
+```json
+[
+  {"designator": "R12", "rotation": 90, "height_mm": 0.8, "stroke_mm": 0.15},
+  {"text": "REV 2.0", "font": "Times New Roman", "italic": true, "inverted": true, "rect_w_mm": 10.0, "rect_h_mm": 2.2},
+  {"text": "1", "component": true, "near_mm": [12.5, 40.0], "stroke_font": "sans_serif"}
+]
+```
+
+A label must match exactly one text (or `count`); otherwise nothing is written. `--dry-run` says what would change.
+`pcbtexts.labels_from_rows(rows, board)` turns a silkscreen placement into the labels of the designators whose
+angle or size differs. Afterwards open the board in Altium, look, and save it there.
 
 ## Design brief and design run
 
