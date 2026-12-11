@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from ..cfb import CompoundFile
-from ..geom2d import Point, Shape, arc_points, bounds, box_from_origin, rotate
+from ..geom2d import Point, Shape, arc_points, bounds, box_from_origin, rectangle, rotate
 from .pcbdoc import LAYER_BOTTOM, LAYER_MULTI, LAYER_TOP, NO_INDEX, _pascal_string, iter_primitives, read_property_records
 from .records import as_float, as_int, clean_text, dimension_to_mil, dimension_to_mm
 
@@ -143,6 +143,15 @@ class Arc:
 
 
 @dataclass
+class Fill:
+    net: str
+    layer: int
+    corners: List[Point]
+    component: int
+    keepout: bool
+
+
+@dataclass
 class Text:
     content: str
     layer: int
@@ -205,6 +214,8 @@ class Board:
     regions: List[Region]
     copper_layers: int
     warnings: List[str]
+    pour_nets: List[str] = field(default_factory=list)
+    fills: List[Fill] = field(default_factory=list)
 
     def size(self) -> Optional[Tuple[float, float]]:
         if not self.outline:
@@ -440,6 +451,19 @@ def read_board(path) -> Board:
             )
         return arcs
 
+    def read_fills() -> List[Fill]:
+        fills = []
+        for body in iter_primitives(stream("Fills6/Data"), 6):
+            if len(body) < 37:
+                continue
+            component_index = struct.unpack_from("<H", body, 7)[0]
+            x1, y1, x2, y2 = struct.unpack_from("<4i", body, 13)
+            first, second = units(x1, y1), units(x2, y2)
+            centre = ((first[0] + second[0]) / 2.0, (first[1] + second[1]) / 2.0)
+            corners = rectangle(centre, abs(second[0] - first[0]), abs(second[1] - first[1]), struct.unpack_from("<d", body, 29)[0])
+            fills.append(Fill(_net(nets, struct.unpack_from("<H", body, 3)[0]), body[0], corners, component_index if component_index < len(components) else -1, body[2] == 2))
+        return fills
+
     def read_texts() -> List[Text]:
         wide = _wide_strings(stream("WideStrings6/Data"))
         data = stream("Texts6/Data")
@@ -535,7 +559,13 @@ def read_board(path) -> Board:
     arcs = guarded("arcs", [], read_arcs)
     texts = guarded("texts", [], read_texts)
     regions = guarded("regions", [], read_regions)
+    fills = guarded("fills", [], read_fills)
     guarded("3D bodies", None, mark_bodies)
+    pour_nets = guarded(
+        "polygons",
+        [],
+        lambda: sorted({_net(nets, as_int(record.get("NET"), NO_INDEX)) for record in read_property_records(stream("Polygons6/Data"))} - {""}),
+    )
     for text in texts:
         if text.is_designator and text.component >= 0 and text.content:
             components[text.component].designator = text.content
@@ -569,4 +599,6 @@ def read_board(path) -> Board:
         regions=regions,
         copper_layers=copper_layers,
         warnings=warnings,
+        pour_nets=pour_nets,
+        fills=fills,
     )

@@ -34,6 +34,7 @@ DEFAULT_LIMITS = {
     "part_gap_min": 0.25,          # pad copper of one part to pad copper of the next
     "edge_part_min": 0.5,          # pad copper to the board edge, parts that are not edge parts
     "edge_copper_min": 0.3,        # tracks and vias to the board edge
+    "pour_nets": [],               # nets joined by a pour or plane that the file does not show; nets with poured copper are found by themselves
     "rail_margin": 0.0,            # machine assembly: strip along two opposite sides that the conveyor holds, free of parts (5 mm is usual)
     "rail_sides": [],              # ["left", "right"] or ["bottom", "top"]; empty with a margin set: any opposite pair will do
     "silk_height_min": 0.7,
@@ -336,6 +337,103 @@ def _check_currents(board, limits, findings, notes) -> None:
                          at=worst.start, measure=narrowest)
     if table:
         notes["net_currents"] = table
+
+
+def _copper_layer(layer: int) -> bool:
+    return 1 <= layer <= 32
+
+
+def net_groups(board: pcbgeom.Board, skip_nets: Iterable[str] = ()) -> Dict[str, List[List[str]]]:
+    """Pads of each net in groups that copper joins: {net: [[pad names], ...]}, nets in one piece left out.
+
+    Copper of the same net is joined where it touches on a layer: pads, tracks, arcs, fills and solid regions. A via
+    and a through-hole pad join every layer. A net that has a pour (a polygon of its own) is not judged: the pour
+    connects what tracks do not. Internal planes are not read: on a board with planes a net fed by a plane shows
+    as pieces.
+    """
+    skip = set(skip_nets) | set(board.pour_nets)
+    every_layer = object()
+    items: Dict[str, List[Tuple[object, Shape, Optional[str], int]]] = defaultdict(list)    # net -> (layer, shape, pad name, node)
+    nodes: Dict[str, int] = defaultdict(int)
+
+    def add(net: str, layer, shape: Shape, name: Optional[str] = None, node: Optional[int] = None) -> int:
+        if node is None:
+            node = nodes[net]
+            nodes[net] += 1
+        items[net].append((layer, shape, name, node))
+        return node
+
+    for pad in board.pads:
+        if not pad.net or pad.net in skip:
+            continue
+        name = f"{pad.owner or 'free'}.{pad.name}"
+        if pad.layer == LAYER_MULTI:
+            node = add(pad.net, LAYER_TOP, pad.shape("top"), name)
+            add(pad.net, LAYER_BOTTOM, pad.shape("bottom"), name, node)
+            add(pad.net, every_layer, Shape.circle((pad.x, pad.y), max(pad.hole, 0.2)), name, node)
+        elif _copper_layer(pad.layer):
+            add(pad.net, pad.layer, pad.shape("top" if pad.layer == LAYER_TOP else "bottom"), name)
+    for track in board.tracks:
+        if track.net and track.net not in skip and _copper_layer(track.layer) and not track.keepout:
+            add(track.net, track.layer, track.shape())
+    for arc in board.arcs:
+        if arc.net and arc.net not in skip and _copper_layer(arc.layer) and not arc.keepout:
+            points = geom2d.arc_points(arc.centre, arc.radius, arc.start_angle, arc.end_angle, 10.0)
+            node = None
+            for first, second in zip(points[:-1], points[1:]):
+                node = add(arc.net, arc.layer, Shape.track(first, second, arc.width), None, node)
+    for fill in board.fills:
+        if fill.net and fill.net not in skip and _copper_layer(fill.layer) and not fill.keepout:
+            add(fill.net, fill.layer, Shape(polygon=fill.corners))
+    for region in board.regions:
+        if region.net and region.net not in skip and _copper_layer(region.layer) and not region.keepout and not region.board_cutout:
+            add(region.net, region.layer, Shape(polygon=region.outline))
+    for via in board.vias:
+        if via.net and via.net not in skip:
+            add(via.net, every_layer, via.shape())
+    broken: Dict[str, List[List[str]]] = {}
+    for net, members in items.items():
+        parent = list(range(nodes[net]))
+
+        def find(index: int) -> int:
+            while parent[index] != index:
+                parent[index] = parent[parent[index]]
+                index = parent[index]
+            return index
+
+        grid = Grid(2.0)
+        for layer, shape, _name, node in members:
+            grid.add(shape, (layer, node))
+        for position, (shape, (layer, node)) in enumerate(grid.items):
+            for other_position in grid.near(shape, 0.002):
+                if other_position <= position:
+                    continue
+                other_shape, (other_layer, other_node) = grid.items[other_position]
+                if layer is not every_layer and other_layer is not every_layer and layer != other_layer:
+                    continue
+                if find(node) != find(other_node) and shape.distance(other_shape) <= 0.002:
+                    parent[find(node)] = find(other_node)
+        groups: Dict[int, set] = defaultdict(set)
+        for _layer, _shape, name, node in members:
+            if name:
+                groups[find(node)].add(name)
+        if len(groups) > 1:
+            broken[net] = sorted((sorted(group) for group in groups.values()), key=lambda group: (-len(group), group))
+    return broken
+
+
+def _check_connectivity(board, limits, findings, notes) -> None:
+    broken = net_groups(board, limits["pour_nets"])
+    inner = any(1 < track.layer < 32 for track in board.tracks) or any(39 <= region.layer <= 54 for region in board.regions)
+    for net, groups in sorted(broken.items()):
+        smallest = groups[-1]
+        findings.add("unrouted", "warning" if inner else "error",
+                     f"net {net} is in {len(groups)} pieces: {', '.join(smallest[:4])}{' ...' if len(smallest) > 4 else ''} "
+                     f"not joined to {', '.join(groups[0][:3])}{' ...' if len(groups[0]) > 3 else ''}"
+                     + (" (the board has inner layers; planes are not read)" if inner else ""), count=len(groups))
+    notes["nets_in_pieces"] = len(broken)
+    if board.pour_nets:
+        notes["nets_joined_by_pours_not_judged"] = list(board.pour_nets)
 
 
 # --------------------------------------------------------------------------- parts
@@ -755,6 +853,7 @@ def review_board(board: pcbgeom.Board, limits: Optional[dict] = None, exceptions
     _check_clearance(board, merged, exceptions, findings)
     _check_vias_at_pads(board, merged, findings)
     _check_between_pads(board, findings)
+    _check_connectivity(board, merged, findings, notes)
     notes["routing"] = _check_corners(board, merged, findings)
     _check_currents(board, merged, findings, notes)
     _check_parts(board, merged, findings, notes)
