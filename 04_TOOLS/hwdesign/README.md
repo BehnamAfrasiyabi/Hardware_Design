@@ -143,6 +143,8 @@ machines, make it its own **private** repository; do not add it to this one.
 | `lib sync-dblib` | Make the DbLib offer every sheet of the workbook as a table. |
 | `fab review <folder> [--min-ring] [--paste-to-hole] [--mask-web] [--via-max]` | Check the Gerber and NC drill files under a folder: outline, annular rings, paste and mask round holes. Exit code 3 on a finding. |
 | `review board <board.PcbDoc> [--brief <brief.json>] [--limit name=value …] [--only <check>]` | Measure a saved board against the engineer's limits, as a reviewer looks after the rule check. Exit code 3 when something is to correct. |
+| `review saves <before> <after> [--examples n]` | What differs between two saves of a board (`.PcbDoc`) or of a footprint library (`.PcbLib`), by what the files hold: the proof that an edit changed what it was meant to and nothing else. Exit code 3 on a difference. |
+| `review footprints <board.PcbDoc> --libraries <folder> [--part <designator>]` | Every part of a saved board against the footprint of its library: pads, lines, arcs, fills, regions, height, 3D body. Exit code 3 on a difference. |
 | `netlist show <source> [--net <name>] [--part <designator>]` | The nets of a project's sheets (`.PrjPcb`), of one sheet (`.SchDoc`), of a board (`.PcbDoc`) or of a planned list (`.json`); or the net of every pin of one part. |
 | `netlist compare <first> [<second>] [--ignore-names]` | Where two of those differ, pin by pin; a project alone: its sheets against its board. Exit code 3 on a difference. |
 | `patch board-texts <board.PcbDoc> --labels <labels.json> [--side] [--dry-run]` | Angle, height, stroke font, TrueType font and inverted rectangle of texts of a board that is closed in Altium: the fields the bridge cannot write. |
@@ -546,6 +548,40 @@ rule check's answer), currents of single branches, heat, whether a mark means wh
 enclosure beyond the height zones and screw heads given in the brief. The reader takes pad shapes as rectangles
 or ovals and text as its stored box.
 
+## Two saves compared, and parts against their library
+
+A finished board is changed by small edits, and each of them must change what it was meant to change and nothing
+else. Altium writes a file anew with every save: parts and embedded models change their order, a part that was
+replaced gets a new id, an edited net is cut into other segments, and in a library the footprints that were not
+touched get new ids for their extruded bodies. So the bytes are no measure, and neither is a list of segments.
+
+`review saves <before> <after>` compares what two saves hold (`altium/pcbdiff.py` for boards, `altium/pcblib.py`
+for libraries). Take the dated copy `live_safe.save_board` keeps as `before`.
+
+| Of a board | How it is compared |
+|---|---|
+| Parts | By designator, every field of the record (footprint, place, angle, side, height, source fields). A part placed anew has a new id: that is said in a note, not counted as a difference. |
+| Pads, vias, texts, arcs, fills, regions, lines of footprints, 3D bodies | As sets, each with the part that owns it, to a micrometre. A mask opening that follows the rule is not compared (the file holds the rule's value as it was last worked out). |
+| Routed tracks | As copper: collinear pieces of a net on a layer that touch or overlap are joined first (`pcbdiff.joined`), so a net that Altium only cut differently is the same. Pieces of no length are counted in a note. |
+| Poured copper | Regions and tracks a pour made, apart from the drawn ones: a difference there alone means the pours were poured anew. |
+| Parameters of parts | Name and value of the part's own set, and which parameters lie in the set of a variant instead. Altium's comparison of the project reads only the part's own. |
+| Classes, rules, pours, nets, embedded models | Members of every class; rules and pours by name with the fields that differ; models by their id and their bytes. Of the board record: outline, origin and layer stack. |
+
+`review saves` of two libraries reads every footprint of both and reports footprints added or removed, a height
+or description that differs, the kinds of object that differ in a footprint, and embedded models that are gone,
+new or hold other bytes. `pcblib.heights(path)` and `pcblib.read(path, name)` give the height and the contents of
+a footprint without Altium; a footprint is found by the name in its `Parameters`, since the name of its storage is
+cut at 31 characters and holds no slash.
+
+`review footprints <board> --libraries <folder>` moves each library footprint to the place and angle of its part
+and names the parts that differ: other pads (name, place, size, shape, hole, angle, a mask opening set by hand),
+other lines, arcs, fills or regions, another height, a 3D body on one side only. It answers two questions before
+a part is refreshed from its library: what the refresh would change, and which board-side edits it would undo.
+The library of a part is the file its record names; parts on the bottom side are listed as not compared.
+
+Not compared: dimensions, embedded fonts, the view and options of the board record, and in a footprint the
+per-layer pad stack beyond top and bottom. A text of a footprint is compared by its stored string.
+
 ## Schematic kit
 
 `hwdesign/schematic` holds a sheet as data before it is drawn, and draws it from that data.
@@ -689,14 +725,21 @@ A design session works on the live board through `hwdesign.live_safe`, which tak
 | Function | What it guards against |
 |---|---|
 | `guarded(link.call)` | Refuses the tools that have stopped or hung Altium or overreach (`pcb_set_text_visibility`, `app_save_all`, `app_detach`, the pad-creating library tools), with the reason and what to do instead. |
-| `save_board(call, board, backup_folder)` | A save that reports success and leaves a truncated file. Order: the board is in front, every rule has a readable descriptor, File > Save through the menu, the file gets newer, no dialog is left open, the file is read back whole against what it held before, a dated copy is kept. |
+| `save_board(call, board, backup_folder)` | A save that reports success and leaves a truncated file. Order: the board is in front, every rule has a readable descriptor, File > Save through the menu, the file gets newer, no dialog is left open, the file is read back whole against what it held before, a dated copy is kept. Two kinds of stream come and go in whole saves and are judged otherwise: the numbered streams of embedded 3D models (two equal models are stored once; every model the table lists must be there) and the marks of the last rule check's violations (a clean check leaves them out). |
 | `rules_without_descriptor(call)` | A rule with a number in an enumerated field: such a board cannot be saved. Read after every rule edit. |
 | `run_drc(call)` | The rule check as counts by rule. |
 | `place_copper(call, plan.payload(...))`, `send_in_batches` | Long lists sent in parts and counted: fewer placed than sent raises. A via row must name its net as `net`, a track row as `net_name`; the wrong key is placed without a net and without a word, so it is refused. |
-| `transfer_state(call, project)` | Whether Design > Import Changes would change the board: "No Differences" or a change order, which is closed again and never executed by this function. The menu is pressed by synthesised input, so the link must be opened with `allow_ui=True`; otherwise the state is `not_run`. |
+| `transfer_state(call, project, picture=png)` | Whether Design > Import Changes would change the board: "No Differences" or a change order, which is closed again and never executed by this function. With `picture` the change order is photographed first: its grid has no window text, the picture is what tells which changes it lists. The menu is pressed by synthesised input, so the link must be opened with `allow_ui=True`; otherwise the state is `not_run`. |
+| `execute_transfer(call, project, picture=png)` | The change order carried out (Execute Changes, Close) and the comparison run again; the picture shows the ticks of its Check and Done columns. For what only a transfer settles: the parameters of a part and its place in the component classes after the part was replaced on the board. Read the list first and save the board before: it executes whatever the list holds. A dialog left open afterwards gives the state `unknown`. |
 
-The offline checks stay the quick ones (`hwd netlist compare`, `hwd review board`); these are for what only
-Altium can say.
+The offline checks stay the quick ones (`hwd netlist compare`, `hwd review board`, `hwd review saves`); these are
+for what only Altium can say.
+
+A part replaced on the board (the height of its footprint, a corrected silkscreen) goes this way, and
+`04_TOOLS/eda-agent/README.md` says why each step is there: set the footprint in its library and read the library
+back (`review saves` of the two library files); `review footprints --part` to see what the refresh would change;
+note the part's description; `pcb_update_footprints_from_library`; write the description back; `execute_transfer`
+for its parameters and classes; the rule check; `save_board`; `review saves` against the copy made before.
 
 ## Using the tools from an AI client
 
@@ -704,8 +747,9 @@ Any agent that can run shell commands can use the command line above. For client
 the server with `python 04_TOOLS/hwd.py mcp`. It offers read-only tools: `style_profile`,
 `style_pending`, `style_check`, `patterns_find`, `patterns_show`, `sheets_find`, `sheets_show`,
 `library_find`, `library_tables`, `library_models`, `library_search`, `library_check`, `library_audit`,
-`corpus_list`, `corpus_project`, `inspect_file`, `fabrication_review`, `board_review`, `brief_check`,
-`design_run_status`. Profile decisions, changes to the component database
+`corpus_list`, `corpus_project`, `inspect_file`, `fabrication_review`, `board_review`, `saves_compare`,
+`footprints_review`, `netlist_compare`, `netlist_show`, `brief_check`, `design_run_status`. Profile decisions,
+changes to the component database
 and the live link to Altium are deliberately not offered over MCP: the first two are made with the
 command line, where each leaves a record, and an agent that should act in Altium is given eda-agent's
 own server, under that tool's safety rules.
@@ -736,11 +780,12 @@ Client configuration formats change; check the client's own documentation if a s
 
 ## Verification status
 
-- 380 automated tests. 373 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
+- 406 automated tests. 397 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
   and use a stand-in for eda-agent, so they need no real project, no library, no network and no Altium
   (22 of them write a workbook and are skipped where `openpyxl` is missing; one writes through
-  Windows' structured storage and is skipped where `pywin32` is missing); 7 run the readers against
-  real projects and are skipped unless `HWD_SAMPLE_PROJECTS` is set:
+  Windows' structured storage and is skipped where `pywin32` is missing); 8 run the readers against
+  real projects and are skipped unless `HWD_SAMPLE_PROJECTS` is set, and one reads every footprint of a folder
+  of real libraries when `HWD_SAMPLE_LIBRARIES` is set:
   `python -m unittest discover -s 04_TOOLS/tests -t 04_TOOLS`
 - Tested on Python 3.10, 3.11, 3.13 and 3.14 on Windows.
 - Readers were run on five real projects (55 sheets, two- and four-layer boards) saved by recent Altium
@@ -770,6 +815,24 @@ Client configuration formats change; check the client's own documentation if a s
     showed (a via placed without its net, a menu that needs synthesised input) are corrected and tested.
   - drawing a sheet through the bridge is tested against a bridge played by the tests; its requests are those of
     the first run, and in this form it has not yet been run against Altium.
+  - two saves compared (`review saves`), on the dated copies of that board: a save and the next one of the
+    unchanged board, no difference; before and after two parts were given a height, the two height fields and
+    nothing else; after those parts had been refreshed from their library, their parameters gone into a variant's
+    set and their class membership lost, the same four changes Altium's own comparison then listed; before and
+    after two blocks of the board changed places, the 24 parts that moved with their pads, copper, texts and
+    logos. Each comparison takes about two seconds.
+  - footprint libraries (`altium/pcblib.py`): all 2 105 footprints of the engineer's 22 libraries are read to their
+    last record, under the names of the libraries' own tables. Two libraries saved by Altium after one height was
+    set in each differ in that height and in nothing a footprint holds, while 215 other footprints of one of them
+    had other bytes (new ids of extruded bodies, another order of the models, bytes behind a font name, the cache
+    state of pads).
+  - parts against their library (`review footprints`), on that board: 138 of 172 parts equal their footprint; 31
+    carry a height the library does not give; three carry edits made on the board (mask openings set by hand, a
+    silkscreen drawn on the board) that a refresh from the library would undo.
+  - a part refreshed from its library on the live board, with the transfer executed afterwards: done once on that
+    board for two parts, by the same requests `live_safe.execute_transfer` sends; Altium's comparison then showed
+    no difference and `review saves` the two heights alone. The function itself is tested against a bridge played
+    by the tests and was run live where nothing differed.
 - Live link, with Altium Designer 26.7.1 and eda-agent 0.8.1, on a sixth real project that is not in
   the corpus: `altium crosscheck` found Altium and the readers in full agreement. Comment, footprint
   and library reference were equal for 116 of 116 components, 369 of 369 pin names were equal, and 330
@@ -850,6 +913,9 @@ as the projects given; no rule has engineering authority until the engineer appr
   fonts; a part that does not fill its box needs its body given (`body_shapes`, `open_parts`).
 - An offline patch needs the document closed in Altium; a document that is open there is written over at the next
   save. Text places are not patched offline: the bridge writes them.
+- `review saves` does not compare dimensions, embedded fonts or the view and options of the board record.
+  `review footprints` does not compare parts on the bottom side or the pad stack between top and bottom, and takes a
+  mask opening that follows the rule as equal whatever the rule gives.
 - Circuit patterns need a board file. A schematic-only project yields style observations but no netlist.
 - The sheet catalogue describes sheets; it does not copy them. Bringing a sheet into a new project is
   done in Altium or through the bridge, and the reused circuit still has to be re-checked.

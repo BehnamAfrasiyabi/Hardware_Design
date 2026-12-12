@@ -11,17 +11,20 @@ Every function takes ``call(tool, arguments, timeout)``, which sends one request
     save_board(call, board, backup_folder)            # File > Save, the file read back, a dated copy kept
     run_drc(call)                                     # the rule check as counts by rule
     place_copper(call, plan.payload(...))             # planned tracks and vias, in batches
-    transfer_state(call, project)                     # whether Update PCB would change anything
+    transfer_state(call, project, picture=png)        # whether Update PCB would change anything, and what
+    execute_transfer(call, project, picture=png)      # the change order carried out and the comparison run again
 """
 
 from __future__ import annotations
 
 import datetime
+import re
 import shutil
 import time
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional
 
+from .altium.pcbdoc import read_property_records
 from .cfb import CompoundFile, CompoundFileError
 
 REFUSED = {
@@ -32,6 +35,11 @@ REFUSED = {
     "lib_create_standard_footprint": "it stopped Altium's script engine; edit the footprint in a library file of its own, offline, and copy it back",
 }
 CORE_STREAMS = ("Board6/Data", "Rules6/Data")
+CHANGE_ORDER = "Engineering Change Order"
+_NUMBERED_MODEL = re.compile(r"^Models/\d+$")
+# Storages named after a class of violation (TSilkToSilkClearanceViolation, cut at 31 characters): Altium writes
+# them when the last rule check left violations and leaves them out when it was clean.
+_RULE_CHECK_MARKER = re.compile(r"^T[A-Z][A-Za-z]*/")
 
 
 class Refused(RuntimeError):
@@ -96,18 +104,35 @@ def board_file_problems(path, before: Optional[Dict[str, int]] = None, emptied: 
     A save that stops half way leaves a file that opens as a container and lacks the streams written last.
     ``before``: the stream sizes of the file before the save (``stream_sizes``): every stream it had must still be
     there, and one that held data must still hold some, unless it is named in ``emptied`` (the last via deleted).
+
+    Two kinds of stream come and go in whole saves and are judged otherwise. The numbered streams of the embedded
+    3D models: Altium stores two parts' equal models once, so their number falls when a model becomes a duplicate;
+    what must hold is that every model the table lists is there. And the streams that mark the violations of the
+    last rule check, which a clean check leaves out.
     """
     try:
-        sizes = stream_sizes(path)
+        document = CompoundFile(path)
+        sizes = {name: document.size(name) for name in document.names()}
     except (CompoundFileError, OSError, ValueError) as failure:
         return [f"the file cannot be read as a compound file: {failure}"]
     problems = [f"stream {name} is missing or empty" for name in CORE_STREAMS if not sizes.get(name)]
     allowed = set(emptied)
     for name, size in (before or {}).items():
+        if _NUMBERED_MODEL.match(name) or _RULE_CHECK_MARKER.match(name):
+            continue
         if name not in sizes:
             problems.append(f"stream {name} was there before the save and is gone")
         elif size and not sizes[name] and name not in allowed:
             problems.append(f"stream {name} held {size} bytes before the save and is empty")
+    if sizes.get("Models/Data"):
+        try:
+            listed = len(read_property_records(document.read("Models/Data")))
+        except (CompoundFileError, OSError, ValueError, IndexError) as failure:
+            listed = 0
+            problems.append(f"the table of embedded models cannot be read: {failure}")
+        missing = [f"Models/{index}" for index in range(listed) if not sizes.get(f"Models/{index}")]
+        if missing:
+            problems.append(f"the table of embedded models lists {listed} and {len(missing)} of them are missing or empty: {', '.join(missing[:4])}")
     return problems
 
 
@@ -213,34 +238,86 @@ def place_copper(call: Callable, payload: Dict[str, list], batch: int = 250) -> 
     return {"tracks": placed_tracks, "vias": placed_vias}
 
 
-def transfer_state(call: Callable, project_file, close: bool = True, sleep: Callable = time.sleep) -> dict:
+def _open_transfer(call: Callable, project_file, sleep: Callable):
+    """Design > Import Changes pressed: ``(titles of the dialogs it opened, "")``, or ``(None, why)`` when the menu
+    was not pressed: a link opened without synthesised input (the default) cannot press a menu."""
+    name = Path(project_file).name
+    reply = call("app_menu", {"how": "click", "args": {"menu_path": f"Design|Import Changes From {name}", "may_steal_focus": True, "expect_dialog": ""}}, 180) or {}
+    if reply.get("ok") is False:
+        return None, str(reply.get("reason", ""))[:300]
+    sleep(3.0)
+    return [dialog["title"] for dialog in open_dialogs(call)], ""
+
+
+def _picture(call: Callable, picture, title: str) -> Optional[str]:
+    if not picture:
+        return None
+    reply = call("app_screenshot", {"path": str(picture), "dialog_title": title}, 120) or {}
+    return str(reply.get("path") or picture) if reply.get("ok", True) else None
+
+
+def transfer_state(call: Callable, project_file, close: bool = True, sleep: Callable = time.sleep, picture=None) -> dict:
     """Whether Design > Import Changes would change the board that is in front.
 
     Altium opens no change order when nothing differs but a message whose title holds "No Differences"; otherwise
     the dialog "Engineering Change Order". Returns ``{"state": "in_sync" | "changes" | "unknown" | "not_run", "dialogs": [titles]}``.
     The menu is pressed by synthesised input: the link must be opened with ``allow_ui=True`` (it takes the focus for
     a moment), otherwise the state is ``not_run`` with the reason.
-    The change order is closed again without being executed; what it lists is read from a picture of the dialog
-    (its grid has no window text). This is Altium's own comparison: ``hwd netlist compare`` is the quick one.
+    The change order is closed again without being executed. Its grid has no window text: with ``picture`` (a path
+    for a PNG) the dialog is photographed before it is closed, and the picture is what tells which changes it lists.
+    This is Altium's own comparison: ``hwd netlist compare`` is the quick one.
     """
-    name = Path(project_file).name
-    reply = call("app_menu", {"how": "click", "args": {"menu_path": f"Design|Import Changes From {name}", "may_steal_focus": True, "expect_dialog": ""}}, 180) or {}
-    if reply.get("ok") is False:
-        # the click was not made: a link opened without synthesised input (the default) cannot press a menu
-        return {"state": "not_run", "reason": str(reply.get("reason", ""))[:300], "dialogs": [], "left_open": []}
-    sleep(3.0)
-    titles = [dialog["title"] for dialog in open_dialogs(call)]
+    titles, reason = _open_transfer(call, project_file, sleep)
+    if titles is None:
+        return {"state": "not_run", "reason": reason, "dialogs": [], "left_open": [], "picture": None}
     state = "unknown"
     for title in titles:
         if "No Differences" in title:
             state = "in_sync"
-        elif title == "Engineering Change Order":
+        elif title == CHANGE_ORDER:
             state = "changes"
+    shot = _picture(call, picture, CHANGE_ORDER) if state == "changes" else None
     if close:
         for title in titles:
-            if title == "Engineering Change Order":
+            if title == CHANGE_ORDER:
                 call("app_press_dialog_button", {"button_caption": "Close", "dialog_title": title}, 120)
             elif "No Differences" in title:
                 call("app_press_dialog_button", {"button_caption": "OK", "dialog_title": title}, 120)
         sleep(1.0)
-    return {"state": state, "dialogs": titles, "left_open": [dialog["title"] for dialog in open_dialogs(call)] if close else titles}
+    return {"state": state, "dialogs": titles, "left_open": [dialog["title"] for dialog in open_dialogs(call)] if close else titles, "picture": shot}
+
+
+def execute_transfer(call: Callable, project_file, picture=None, sleep: Callable = time.sleep) -> dict:
+    """Design > Import Changes carried out: the change order executed and closed, and the comparison run again.
+
+    For what only a transfer settles on a board: the parameters of a part and its place in the component classes
+    after the part was replaced (``pcb_update_footprints_from_library`` keeps neither, and parameters written
+    through the bridge go into the set of the current variant, which the comparison does not read).
+    Read the list first (``transfer_state`` with ``picture``): this executes whatever the list holds, and it cannot
+    be undone from here. Save the board before it.
+
+    Returns ``{"executed": bool, "state": the state of the comparison afterwards, "dialogs", "left_open",
+    "picture": the list after execution with the ticks of its Check and Done columns}``. With a dialog left open
+    the state is "unknown": something asked a question this function does not answer.
+    """
+    titles, reason = _open_transfer(call, project_file, sleep)
+    if titles is None:
+        return {"executed": False, "state": "not_run", "reason": reason, "dialogs": [], "left_open": [], "picture": None}
+    if CHANGE_ORDER not in titles:
+        state = "unknown"
+        for title in titles:
+            if "No Differences" in title:
+                state = "in_sync"
+                call("app_press_dialog_button", {"button_caption": "OK", "dialog_title": title}, 120)
+        sleep(1.0)
+        return {"executed": False, "state": state, "dialogs": titles, "left_open": [dialog["title"] for dialog in open_dialogs(call)], "picture": None}
+    call("app_press_dialog_button", {"button_caption": "Execute Changes", "dialog_title": CHANGE_ORDER, "allow_irreversible": True}, 300)
+    sleep(4.0)
+    shot = _picture(call, picture, CHANGE_ORDER)
+    call("app_press_dialog_button", {"button_caption": "Close", "dialog_title": CHANGE_ORDER}, 120)
+    sleep(1.0)
+    left = [dialog["title"] for dialog in open_dialogs(call)]
+    if left:
+        return {"executed": True, "state": "unknown", "dialogs": titles, "left_open": left, "picture": shot}
+    after = transfer_state(call, project_file, sleep=sleep)
+    return {"executed": True, "state": after["state"], "dialogs": after["dialogs"], "left_open": after["left_open"], "picture": shot}

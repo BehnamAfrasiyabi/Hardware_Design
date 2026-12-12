@@ -229,6 +229,40 @@ TOOLS = [
         ),
     },
     {
+        "name": "saves_compare",
+        "description": (
+            "What differs between two saves of a board (.PcbDoc) or of a footprint library (.PcbLib), judged by what the "
+            "files hold and not by their bytes: parts with every field of their record, pads, vias, texts, routed copper "
+            "(collinear pieces joined), parameters and whether they are the part's own or a variant's, class members, "
+            "rules, pours, embedded 3D models; for a library, the height, description and contents of every footprint. "
+            "Run it after every edit of a finished board against the dated copy made before the edit: it is the proof "
+            "that the edit changed what it was meant to change and nothing else."
+        ),
+        "inputSchema": _schema(
+            {
+                "before": {**_TEXT, "description": "Full path of the save before the edit."},
+                "after": {**_TEXT, "description": "Full path of the save after it; the same kind of file."},
+            },
+            ["before", "after"],
+        ),
+    },
+    {
+        "name": "footprints_review",
+        "description": (
+            "Every part of a saved board against the footprint of its library (.PcbLib files of a folder): pads, lines, "
+            "arcs, fills, regions, the height and whether there is a 3D body. Names the parts an update from the library "
+            "would change, and the parts whose board-side edits such an update would undo."
+        ),
+        "inputSchema": _schema(
+            {
+                "board": {**_TEXT, "description": "Full path of the saved .PcbDoc."},
+                "libraries": {**_TEXT, "description": "Full path of the folder that holds the .PcbLib files."},
+                "part": {**_TEXT, "description": "Designator: review this part only."},
+            },
+            ["board", "libraries"],
+        ),
+    },
+    {
         "name": "netlist_show",
         "description": "The nets of a project's sheets, of one sheet, of a board or of a planned list; or the net of every pin of one part.",
         "inputSchema": _schema(
@@ -349,6 +383,13 @@ def _command_line(name: str, arguments: Dict[str, Any]) -> List[str]:
         line = ["netlist", "compare", str(arguments["first"])]
         if arguments.get("second"):
             line.append(str(arguments["second"]))
+        return line
+    if name == "saves_compare":
+        return ["review", "saves", str(arguments["before"]), str(arguments["after"])]
+    if name == "footprints_review":
+        line = ["review", "footprints", str(arguments["board"]), "--libraries", str(arguments["libraries"])]
+        if arguments.get("part"):
+            line += ["--part", str(arguments["part"])]
         return line
     if name == "netlist_show":
         line = ["netlist", "show", str(arguments["source"])]

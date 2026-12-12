@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.7.2 - 2026-12-12
+- Second live rework of a finished board (two blocks changed places, 24 parts with their copper, texts and logos;
+  two parts given the height of their footprint): what it showed is corrected here, and the checks it needed are
+  tools now (`hwdesign` 0.5.2; 406 tests).
+  - `review saves <before> <after>` (`altium/pcbdiff.py`, `altium/pcblib.py`): two saves of a board or of a
+    footprint library compared by what they hold. Altium writes a file anew with every save, so bytes and lists of
+    segments are no measure: parts are compared by designator with every field, routed copper with its collinear
+    pieces joined, parameters by whether they are the part's own or a variant's, classes, rules, pours and models
+    by name or id; a library footprint by footprint. It is the proof that an edit changed what it was meant to
+    change and nothing else.
+  - `review footprints <board> --libraries <folder>`: every part of a board against the footprint of its library:
+    what a refresh from the library would change, and which board-side edits it would undo. `pcblib.heights` and
+    `pcblib.read` give the height and the contents of a footprint without Altium.
+  - `live_safe.save_board` no longer takes two whole saves for broken ones: an embedded model that became a
+    duplicate is stored once (its numbered stream disappears; every model the table lists must be there), and the
+    marks of the last rule check's violations are left out after a clean check.
+  - `live_safe.transfer_state` photographs the change order (its grid has no window text);
+    `live_safe.execute_transfer` carries it out and runs the comparison again: the way the parameters and class
+    members of a part return after the part was replaced on the board.
+  - `altium/pcbgeom.py`: a region knows whether a pour made it (`Region.in_polygon`).
+  - `04_TOOLS/eda-agent/README.md`: eight more traps (what a refresh from the library loses, parameters written into
+    a variant's set, other bytes in footprints nobody touched, a close that reports unsaved changes after a save,
+    streams that come and go, named regions of the silkscreen, pin names that belong to a header, a stitching via
+    cut off between two lanes) and three rules that follow.
+  - Skill `05_pcb_design`: a change to a finished board and a footprint corrected in its library, step by step.
+  - MCP tools `saves_compare` and `footprints_review`.
+
 ## 0.7.1 - 2026-12-11
 - First live use of the kits, on a rework of a finished board (parts moved off the conveyor sides, four nets taken
   up and placed anew, corners chamfered, designators placed): what it showed is corrected here.

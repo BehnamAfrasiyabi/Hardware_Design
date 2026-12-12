@@ -196,6 +196,7 @@ class Region:
     name: str
     outline: List[Point]
     holes: List[List[Point]]
+    in_polygon: bool = False      # copper a pour made: it is made anew with every repour
 
 
 @dataclass
@@ -543,6 +544,7 @@ def read_board(path) -> Board:
                     name=properties.get("NAME", ""),
                     outline=outlines[0],
                     holes=outlines[1:],
+                    in_polygon=struct.unpack_from("<H", block, 5)[0] != NO_INDEX,
                 )
             )
         return regions

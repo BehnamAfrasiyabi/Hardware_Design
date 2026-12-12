@@ -362,6 +362,15 @@ class BoardBuilder:
         self.vias: List[bytes] = []
         self.pads: List[bytes] = []
         self.texts: List[bytes] = []
+        self.regions: List[bytes] = []
+        self.arcs: List[bytes] = []
+        self.bodies: List[bytes] = []
+        self.parameter_records: List[Dict[str, object]] = []
+        self.models: List[Tuple[Dict[str, object], bytes]] = []
+
+    def at(self, x_mm: float, y_mm: float) -> Tuple[int, int]:
+        """A place given in millimetres from the board's origin, in the units of the file."""
+        return (round(self.origin_mil * MIL) + mm(x_mm), round(self.origin_mil * MIL) + mm(y_mm))
 
     def stack_layer(self, name: str, copper_mil: Optional[float] = None, dielectric_mil: Optional[float] = None, material: str = "") -> None:
         prefix = f"V9_STACK_LAYER{self.stack_layers}_"
@@ -389,16 +398,21 @@ class BoardBuilder:
         return self.nets.index(name)
 
     def component(self, designator: str, footprint: str, x_mm: float, y_mm: float, unique_id: str = "", rotation: float = 0.0,
-                  layer: str = "TOP", lib_ref: str = "", source_designator: Optional[str] = None) -> int:
-        self.components.append(
-            {
-                "LAYER": layer, "X": f"{self.origin_mil + x_mm / 0.0254:.4f}mil", "Y": f"{self.origin_mil + y_mm / 0.0254:.4f}mil",
-                "PATTERN": footprint, "ROTATION": f" {rotation:.14E}", "NAMEON": "TRUE", "COMMENTON": "FALSE",
-                "SOURCEDESIGNATOR": designator if source_designator is None else source_designator,
-                "SOURCEUNIQUEID": f"\\SYMUID\\{unique_id or 'UID' + designator}", "SOURCELIBREFERENCE": lib_ref,
-                "SOURCEFOOTPRINTLIBRARY": "PCBlib.PcbLib", "HEIGHT": "40mil",
-            }
-        )
+                  layer: str = "TOP", lib_ref: str = "", source_designator: Optional[str] = None, part_id: str = "",
+                  height_mil: Optional[float] = 40, library: str = "PCBlib.PcbLib") -> int:
+        """``part_id``: the id of the part on the board (new when a part is placed anew); ``height_mil`` None: no height field."""
+        record: Dict[str, object] = {
+            "LAYER": layer, "X": f"{self.origin_mil + x_mm / 0.0254:.4f}mil", "Y": f"{self.origin_mil + y_mm / 0.0254:.4f}mil",
+            "PATTERN": footprint, "ROTATION": f" {rotation:.14E}", "NAMEON": "TRUE", "COMMENTON": "FALSE",
+            "SOURCEDESIGNATOR": designator if source_designator is None else source_designator,
+            "SOURCEUNIQUEID": f"\\SYMUID\\{unique_id or 'UID' + designator}", "SOURCELIBREFERENCE": lib_ref,
+            "SOURCEFOOTPRINTLIBRARY": library,
+        }
+        if height_mil is not None:
+            record["HEIGHT"] = f"{height_mil:g}mil"
+        if part_id:
+            record["UNIQUEID"] = part_id
+        self.components.append(record)
         index = len(self.components) - 1
         self.text(designator, component=index, designator=True)
         return index
@@ -421,34 +435,102 @@ class BoardBuilder:
             }
         )
 
-    def track(self, net: str, width_mm: float, length_mm: float, layer: int = 1, component: int = 0xFFFF, polygon: int = 0xFFFF, keepout: bool = False) -> None:
+    def track(self, net: str, width_mm: float, length_mm: float, layer: int = 1, component: int = 0xFFFF, polygon: int = 0xFFFF, keepout: bool = False,
+              start: Optional[Tuple[float, float]] = None, end: Optional[Tuple[float, float]] = None) -> None:
+        """Without ``start`` the track lies along x from the zero of the file; with it, from ``start`` to ``end``
+        (or ``length_mm`` along x), in millimetres from the board's origin."""
         body = bytearray(49)
         body[0] = layer
         body[2] = 2 if keepout else 0
         net_index = self.net(net) if net else 0xFFFF
         struct.pack_into("<HHH", body, 3, net_index, polygon, component)
         struct.pack_into("<I", body, 9, 0xFFFFFFFF)
-        struct.pack_into("<5i", body, 13, 0, 0, mm(length_mm), 0, mm(width_mm))
+        if start is None:
+            ends = (0, 0, mm(length_mm), 0)
+        else:
+            ends = self.at(*start) + self.at(*(end if end is not None else (start[0] + length_mm, start[1])))
+        struct.pack_into("<5i", body, 13, *ends, mm(width_mm))
         self.tracks.append(bytes([4]) + struct.pack("<I", len(body)) + bytes(body))
 
-    def via(self, net: str, diameter_mm: float, hole_mm: float, tented: bool = False) -> None:
+    def via(self, net: str, diameter_mm: float, hole_mm: float, tented: bool = False, at: Optional[Tuple[float, float]] = None) -> None:
         body = bytearray(40)
         body[1] = 0x60 if tented else 0
         struct.pack_into("<H", body, 3, self.net(net))
-        struct.pack_into("<4i", body, 13, 0, 0, mm(diameter_mm), mm(hole_mm))
+        place = self.at(*at) if at is not None else (0, 0)
+        struct.pack_into("<4i", body, 13, place[0], place[1], mm(diameter_mm), mm(hole_mm))
         body[29] = 1
         body[30] = 32
         self.vias.append(bytes([3]) + struct.pack("<I", len(body)) + bytes(body))
 
-    def pad(self, component: int, name: str, net: str, hole_mm: float = 0.0) -> None:
+    def pad(self, component: int, name: str, net: str, hole_mm: float = 0.0, at: Optional[Tuple[float, float]] = None,
+            size_mm: Tuple[float, float] = (1.0, 1.0), rotation: float = 0.0, mask_mm: Optional[float] = None, shape: int = 0) -> None:
+        """``at``: the place in millimetres from the board's origin (without it: the zero of the file);
+        ``mask_mm``: a mask opening set by hand."""
         geometry = bytearray(110)
         geometry[0] = 74 if hole_mm else 1
         net_index = self.net(net) if net else 0xFFFF
         struct.pack_into("<H", geometry, 3, net_index)
         struct.pack_into("<H", geometry, 7, component)
-        struct.pack_into("<9i", geometry, 13, 0, 0, mm(1), mm(1), mm(1), mm(1), mm(1), mm(1), mm(hole_mm))
+        place = self.at(*at) if at is not None else (0, 0)
+        width, height = mm(size_mm[0]), mm(size_mm[1])
+        struct.pack_into("<9i", geometry, 13, place[0], place[1], width, height, width, height, width, height, mm(hole_mm))
+        geometry[49] = geometry[50] = geometry[51] = shape
+        struct.pack_into("<d", geometry, 52, rotation)
+        if mask_mm is not None:
+            struct.pack_into("<i", geometry, 90, mm(mask_mm))
+            geometry[102] = 2
         blocks = [_pascal(name), b"\x00", b"|&|0\x00", b"\x00", bytes(geometry), b""]
         self.pads.append(bytes([2]) + b"".join(struct.pack("<I", len(block)) + block for block in blocks))
+
+    def arc(self, layer: int, centre: Tuple[float, float], radius_mm: float, width_mm: float = 0.2, component: int = 0xFFFF) -> None:
+        """A full circle with its centre in millimetres from the board's origin."""
+        body = bytearray(56)
+        body[0] = layer
+        struct.pack_into("<HHH", body, 3, 0xFFFF, 0xFFFF, component)
+        struct.pack_into("<3i", body, 13, *self.at(*centre), mm(radius_mm))
+        struct.pack_into("<2d", body, 25, 0.0, 360.0)
+        struct.pack_into("<i", body, 41, mm(width_mm))
+        self.arcs.append(bytes([1]) + struct.pack("<I", len(body)) + bytes(body))
+
+    def region(self, layer: int, corners: Sequence[Tuple[float, float]], component: int = 0xFFFF, polygon: int = 0xFFFF, name: str = "") -> None:
+        """A region with its corners in millimetres from the board's origin; ``polygon``: the pour that made it."""
+        properties = _properties({"V7_LAYER": "TOP", "NAME": name or " ", "KIND": 0})
+        head = bytearray(18)
+        head[0] = layer
+        struct.pack_into("<HHH", head, 3, 0xFFFF, polygon, component)
+        points = b"".join(struct.pack("<2d", *(float(value) for value in self.at(x, y))) for x, y in corners)
+        block = bytes(head) + struct.pack("<I", len(properties)) + properties + struct.pack("<I", len(corners)) + points
+        self.regions.append(bytes([11]) + struct.pack("<I", len(block)) + block)
+
+    def body(self, component: int, model: str = "part.step", checksum: str = "1", embedded: bool = True, model_id: str = "{MODEL-1}") -> None:
+        """The 3D body of a part."""
+        properties = _properties({"V7_LAYER": "MECHANICAL13", "NAME": " ", "MODELID": model_id, "MODEL.CHECKSUM": checksum,
+                                  "MODEL.EMBED": "TRUE" if embedded else "FALSE", "MODEL.NAME": model, "MODEL.2D.X": "0mil", "MODEL.2D.Y": "0mil"})
+        head = bytearray(18)
+        head[0] = 69
+        struct.pack_into("<HHH", head, 3, 0xFFFF, 0xFFFF, component)
+        block = bytes(head) + struct.pack("<I", len(properties)) + properties + struct.pack("<I", 0)
+        self.bodies.append(bytes([12]) + struct.pack("<I", len(block)) + block)
+
+    def parameters(self, part_id: str, component: int, values: Dict[str, str], variant: str = "") -> None:
+        """The parameters of the part with this id: its own (as a transfer writes them), or those of a variant's set."""
+        for kind in ("Footprint", "System"):
+            self.parameter_records.append({"PRIMITIVEID": part_id, "ID": f"Component#{component}", "APPURTENANCE": kind, "VARIANTGUID": kind + variant, "COUNT": 0})
+        self.parameter_records.append({"PRIMITIVEID": part_id, "ID": f"Component#{component}", "VARIANTGUID": variant, "COUNT": len(values)})
+        for name, value in values.items():
+            record: Dict[str, object] = {"NAME": name, "VALUE": value}
+            if not variant:
+                record["ISIMPORTED"] = "TRUE"
+            self.parameter_records.append(record)
+
+    def component_class(self, name: str, members: Sequence[str]) -> None:
+        record: Dict[str, object] = {"NAME": name, "KIND": 1}
+        record.update({f"M{index}": member for index, member in enumerate(members)})
+        self.classes.append(record)
+
+    def model(self, model_id: str, name: str, data: bytes) -> None:
+        """An embedded 3D model: a row of the table and its numbered stream."""
+        self.models.append(({"EMBED": "TRUE", "ID": model_id, "CHECKSUM": str(len(data)), "NAME": name}, data))
 
     def text(self, content: str, component: int = 0xFFFF, designator: bool = False, height_mm: float = 0.762, stroke_mm: float = 0.127, layer: int = 33) -> None:
         block = bytearray(252)
@@ -474,6 +556,129 @@ class BoardBuilder:
             "Pads6/Data": b"".join(self.pads),
             "Texts6/Data": b"".join(self.texts),
         }
+        if self.regions:
+            streams["Regions6/Data"] = b"".join(self.regions)
+        if self.arcs:
+            streams["Arcs6/Data"] = b"".join(self.arcs)
+        if self.bodies:
+            streams["ComponentBodies6/Data"] = b"".join(self.bodies)
+        if self.parameter_records:
+            streams["PrimitiveParameters/Data"] = _text_records(self.parameter_records)
+        if self.models:
+            streams["Models/Header"] = struct.pack("<I", len(self.models))
+            streams["Models/Data"] = _text_records(record for record, _data in self.models)
+            for index, (_record, data) in enumerate(self.models):
+                streams[f"Models/{index}"] = data
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(build_compound_file(streams))
+        return path
+
+
+class LibraryBuilder:
+    """Footprints with what they hold, written as a .PcbLib: one storage for each, as Altium writes them.
+
+    Places are millimetres in the footprint's own frame. ``footprint`` starts one; the calls after it fill it.
+    """
+
+    def __init__(self) -> None:
+        self.footprints: Dict[str, dict] = {}
+        self.models: List[Tuple[Dict[str, object], bytes]] = []
+        self.current: dict = {}
+
+    def footprint(self, name: str, height_mil: float = 0.0, description: str = "") -> "LibraryBuilder":
+        self.current = {"height": height_mil, "description": description, "records": [], "pads": 0}
+        self.footprints[name] = self.current
+        return self
+
+    def _add(self, kind: int, *blocks: bytes) -> "LibraryBuilder":
+        self.current["records"].append(bytes([kind]) + b"".join(struct.pack("<I", len(block)) + block for block in blocks))
+        return self
+
+    def pad(self, name: str, x_mm: float, y_mm: float, size_mm: Tuple[float, float] = (1.0, 1.0), hole_mm: float = 0.0, rotation: float = 0.0,
+            mask_mm: Optional[float] = None, cache_state: int = 1) -> "LibraryBuilder":
+        """``mask_mm``: a mask opening set by hand; ``cache_state``: what Altium notes of a mask that follows the rule
+        (0 or 1: it rewrites this byte in footprints that were not edited)."""
+        geometry = bytearray(142)
+        geometry[0] = 74 if hole_mm else 1
+        struct.pack_into("<HHH", geometry, 3, 0xFFFF, 0xFFFF, 0xFFFF)
+        width, height = mm(size_mm[0]), mm(size_mm[1])
+        struct.pack_into("<9i", geometry, 13, mm(x_mm), mm(y_mm), width, height, width, height, width, height, mm(hole_mm))
+        geometry[49] = geometry[50] = geometry[51] = 2
+        struct.pack_into("<d", geometry, 52, rotation)
+        geometry[60] = 1
+        geometry[101] = cache_state
+        geometry[102] = cache_state
+        if mask_mm is not None:
+            struct.pack_into("<i", geometry, 90, mm(mask_mm))
+            geometry[102] = 2
+        self.current["pads"] += 1
+        return self._add(2, _pascal(name), b"\x00", b"|&|0\x00", b"\x00", bytes(geometry), b"")
+
+    def line(self, layer: int, start: Tuple[float, float], end: Tuple[float, float], width_mm: float = 0.2) -> "LibraryBuilder":
+        body = bytearray(49)
+        body[0] = layer
+        struct.pack_into("<HHH", body, 3, 0xFFFF, 0xFFFF, 0xFFFF)
+        struct.pack_into("<5i", body, 13, mm(start[0]), mm(start[1]), mm(end[0]), mm(end[1]), mm(width_mm))
+        return self._add(4, bytes(body))
+
+    def arc(self, layer: int, centre: Tuple[float, float], radius_mm: float, width_mm: float = 0.2) -> "LibraryBuilder":
+        body = bytearray(56)
+        body[0] = layer
+        struct.pack_into("<3i", body, 13, mm(centre[0]), mm(centre[1]), mm(radius_mm))
+        struct.pack_into("<2d", body, 25, 0.0, 360.0)
+        struct.pack_into("<i", body, 41, mm(width_mm))
+        return self._add(1, bytes(body))
+
+    def fill(self, layer: int, first: Tuple[float, float], second: Tuple[float, float]) -> "LibraryBuilder":
+        body = bytearray(46)
+        body[0] = layer
+        struct.pack_into("<4i", body, 13, mm(first[0]), mm(first[1]), mm(second[0]), mm(second[1]))
+        return self._add(6, bytes(body))
+
+    def region(self, layer: int, corners: Sequence[Tuple[float, float]]) -> "LibraryBuilder":
+        properties = _properties({"V7_LAYER": "TOPOVERLAY", "NAME": " ", "KIND": 0})
+        head = bytearray(18)
+        head[0] = layer
+        points = b"".join(struct.pack("<2d", float(mm(x)), float(mm(y))) for x, y in corners)
+        return self._add(11, bytes(head) + struct.pack("<I", len(properties)) + properties + struct.pack("<I", len(corners)) + points)
+
+    def body(self, model: str = "", model_id: str = "{BODY-1}", checksum: str = "1", embedded: bool = False, overall_mil: float = 40) -> "LibraryBuilder":
+        """A 3D body: an embedded model, or (``embedded`` False) an extruded one, whose id and checksum Altium
+        writes anew with every save."""
+        properties = _properties({"V7_LAYER": "MECHANICAL13", "NAME": " ", "STANDOFFHEIGHT": "0mil", "OVERALLHEIGHT": f"{overall_mil:g}mil",
+                                  "MODELID": model_id, "MODEL.CHECKSUM": checksum, "MODEL.EMBED": "TRUE" if embedded else "FALSE", "MODEL.NAME": model})
+        head = bytearray(18)
+        head[0] = 69
+        return self._add(12, bytes(head) + struct.pack("<I", len(properties)) + properties + struct.pack("<I", 0))
+
+    def model(self, model_id: str, name: str, data: bytes) -> "LibraryBuilder":
+        self.models.append(({"EMBED": "TRUE", "ID": model_id, "CHECKSUM": str(len(data)), "NAME": name}, data))
+        return self
+
+    def write(self, path: Path) -> Path:
+        lines = "".join(
+            f"Name={name}|Pad Count={footprint['pads']}|Height={footprint['height']:g}|Description={footprint['description']}\r\n"
+            for name, footprint in self.footprints.items()
+        )
+        contents = lines.encode("cp1252") + b"\x00"
+        streams = {
+            "FileHeader": b"PCB 6.0 Binary Library File",
+            "Library/Header": struct.pack("<I", len(self.footprints)),
+            "Library/ComponentParamsTOC/Header": struct.pack("<I", len(self.footprints)),
+            "Library/ComponentParamsTOC/Data": struct.pack("<I", len(contents)) + contents,
+        }
+        if self.models:
+            streams["Library/Models/Header"] = struct.pack("<I", len(self.models))
+            streams["Library/Models/Data"] = _text_records(record for record, _data in self.models)
+            for index, (_record, data) in enumerate(self.models):
+                streams[f"Library/Models/{index}"] = data
+        for name, footprint in self.footprints.items():
+            storage = name[:31].replace("/", "_")
+            streams[f"{storage}/Parameters"] = _text_records(
+                [{"PATTERN": name, "HEIGHT": f"{footprint['height']:g}mil", "DESCRIPTION": footprint["description"], "ITEMGUID": "", "REVISIONGUID": ""}]
+            )
+            header = _pascal(name)
+            streams[f"{storage}/Data"] = struct.pack("<I", len(header)) + header + b"".join(footprint["records"])
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(build_compound_file(streams))
         return path

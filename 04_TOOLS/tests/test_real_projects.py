@@ -9,6 +9,9 @@ The synthetic tests prove the tools agree with themselves. This one proves
 they agree with files Altium wrote. It asserts properties any sound project
 has, never the content of a particular design, and it writes nothing outside
 a temporary folder.
+
+Set ``HWD_SAMPLE_LIBRARIES`` to a folder of footprint libraries (.PcbLib) and
+every footprint in it is read to its last record.
 """
 
 import os
@@ -16,12 +19,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hwdesign import corpus
+from hwdesign import corpus, libdb
+from hwdesign.altium import pcbdiff, pcblib
 from hwdesign.mine import mine
 from hwdesign.observe import observe_project
 from hwdesign.patterns import build_project_patterns
 
 SAMPLES = os.environ.get("HWD_SAMPLE_PROJECTS", "")
+LIBRARIES = os.environ.get("HWD_SAMPLE_LIBRARIES", "")
 
 
 @unittest.skipUnless(SAMPLES and Path(SAMPLES).is_dir(), "set HWD_SAMPLE_PROJECTS to a folder of Altium projects")
@@ -111,6 +116,31 @@ class RealProjectTests(unittest.TestCase):
                     self.assertTrue(pattern["pins"])
         proposals = mine(self.projects)
         self.assertTrue(proposals["candidates"])
+
+    def test_a_board_does_not_differ_from_itself(self):
+        """Every object of a board finds its like: nothing the comparison of two saves reads is unstable."""
+        boards = sorted(Path(SAMPLES).rglob("*.PcbDoc"), key=lambda path: path.stat().st_size)[:3]
+        for board in boards:
+            with self.subTest(board=board.name):
+                report = pcbdiff.changes(board, board)
+                self.assertTrue(report["same"], pcbdiff.render(report))
+                self.assertGreater(report["objects"]["pads"]["before"], 0)
+
+
+@unittest.skipUnless(LIBRARIES and Path(LIBRARIES).is_dir(), "set HWD_SAMPLE_LIBRARIES to a folder of footprint libraries")
+class RealLibraryTests(unittest.TestCase):
+    def test_every_footprint_is_read_to_its_last_record(self):
+        libraries = sorted(Path(LIBRARIES).rglob("*.PcbLib"))
+        self.assertTrue(libraries, f"no .PcbLib under {LIBRARIES}")
+        for path in libraries:
+            with self.subTest(library=path.name):
+                names = pcblib.names(path)
+                self.assertEqual(names, sorted(libdb.footprint_names(path)))          # the same footprints as the library's own table
+                heights = pcblib.heights(path)
+                self.assertTrue(all(0.0 <= height < 100.0 for height in heights.values()))
+                report = pcblib.changes(path, path)
+                self.assertTrue(report["same"])
+                self.assertEqual(report["unread"], {})
 
 
 if __name__ == "__main__":

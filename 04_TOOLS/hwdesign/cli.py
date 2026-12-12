@@ -31,6 +31,8 @@ from . import profile as profile_module
 from . import sheets as sheets_module
 from . import suppliers as suppliers_module
 from .altium import netlist as netlist_module
+from .altium import pcbdiff as pcbdiff_module
+from .altium import pcblib as pcblib_module
 from .altium import read_dblib, read_pcbdoc, read_prjpcb, read_schdoc
 from .check import check_project, render_check
 from .workspace import (
@@ -1549,6 +1551,45 @@ def command_review_board(arguments) -> int:
     return 3 if report["problems"] else 0
 
 
+def command_review_saves(arguments) -> int:
+    before, after = Path(arguments.before), Path(arguments.after)
+    for path in (before, after):
+        if not path.is_file():
+            print(f"not found: {path}", file=sys.stderr)
+            return 2
+    kind = before.suffix.lower()
+    if kind != after.suffix.lower() or kind not in (".pcbdoc", ".pcblib"):
+        print("give two saves of one board (.PcbDoc) or of one footprint library (.PcbLib)", file=sys.stderr)
+        return 2
+    if kind == ".pcblib":
+        report = pcblib_module.changes(before, after)
+        text = pcblib_module.render_changes(report)
+    else:
+        report = pcbdiff_module.changes(before, after, examples=max(arguments.examples, 1))
+        text = pcbdiff_module.render(report, examples=arguments.examples)
+    if arguments.json:
+        _print_json(report)
+    else:
+        print(text, end="")
+    return 0 if report["same"] else 3
+
+
+def command_review_footprints(arguments) -> int:
+    board, libraries = Path(arguments.board), Path(arguments.libraries)
+    if not board.is_file():
+        print(f"not found: {board}", file=sys.stderr)
+        return 2
+    if not libraries.is_dir():
+        print(f"not a folder: {libraries}", file=sys.stderr)
+        return 2
+    report = pcblib_module.review_placed(board, libraries, arguments.part)
+    if arguments.json:
+        _print_json(report)
+    else:
+        print(pcblib_module.render_placed(report, examples=arguments.examples), end="")
+    return 3 if report["different"] or report["not_found"] else 0
+
+
 def _pairs_json(items: Optional[List[str]], option: str) -> dict:
     values = {}
     for item in items or []:
@@ -1997,6 +2038,17 @@ def build_parser() -> argparse.ArgumentParser:
     review_board.add_argument("--only", action="append", metavar="CHECK", help="show only this kind of finding (repeatable)")
     review_board.add_argument("--examples", type=int, default=6, help="findings printed per kind (default 6)")
     review_board.set_defaults(handler=command_review_board)
+    review_saves = review_commands.add_parser("saves", parents=[common], help="what differs between two saves of a board (.PcbDoc) or of a footprint library (.PcbLib), by what they hold. Exit code 3 on a difference")
+    review_saves.add_argument("before", help="the save before the edit, e.g. the dated copy")
+    review_saves.add_argument("after", help="the save after it")
+    review_saves.add_argument("--examples", type=int, default=4, help="objects printed per kind that differs (default 4)")
+    review_saves.set_defaults(handler=command_review_saves)
+    review_footprints = review_commands.add_parser("footprints", parents=[common], help="every part of a saved board against the footprint of its library: pads, lines, height, 3D body. Exit code 3 on a difference")
+    review_footprints.add_argument("board", help="the saved .PcbDoc")
+    review_footprints.add_argument("--libraries", required=True, metavar="FOLDER", help="folder that holds the .PcbLib files (its subfolders are searched too)")
+    review_footprints.add_argument("--part", action="append", metavar="DESIGNATOR", help="only this part (repeatable)")
+    review_footprints.add_argument("--examples", type=int, default=40, help="parts printed (default 40)")
+    review_footprints.set_defaults(handler=command_review_footprints)
 
     netlist = commands.add_parser("netlist", help="net lists without Altium: of sheets, of a board, and where two of them differ")
     netlist_commands = netlist.add_subparsers(dest="subcommand", metavar="<action>")

@@ -18,6 +18,7 @@ What `hwdesign` does, by stage of a design run (`01_CORE/design_process.md`):
 | Parts | `lib ...`: the component database, searched in the engineer's order of choice, grown from LCSC, audited; `lib pins`: where the pins of a symbol end |
 | Schematic | `hwdesign/schematic`: a sheet planned and checked as data, drawn through the bridge and read back; `netlist show` / `netlist compare`: sheets, board and plan pin by pin without Altium |
 | Board | `hwdesign/layout`: placement, routing, ground, silkscreen planned on the saved board and judged before they are placed; `review board`: the saved board measured against the engineer's limits; `patch board-texts` |
+| Changes to a finished board or library | `review saves`: two saves of a board or of a footprint library compared by what they hold, the proof that an edit changed only what it was meant to; `review footprints`: every part of a board against the footprint of its library |
 | Live Altium | `altium ...` (status, cross-check, style check) and `hwdesign/live_safe.py`: guarded steps that prove their own result |
 | After the engineer has made outputs | `fab review`: Gerber and drill files read back for what a rule check does not show |
 

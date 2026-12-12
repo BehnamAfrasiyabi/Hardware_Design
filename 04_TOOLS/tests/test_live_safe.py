@@ -9,7 +9,7 @@ from pathlib import Path
 
 from hwdesign import live_safe
 
-from .builders import build_compound_file
+from .builders import _text_records, build_compound_file
 
 WHOLE = {"Board6/Data": b"board" * 10, "Rules6/Data": b"rules" * 10, "Tracks6/Data": b"t" * 500, "Vias6/Data": b"v" * 80, "Texts6/Data": b"x" * 300}
 
@@ -34,7 +34,10 @@ class PlayedAltium:
         self.requests = []
         self.vias_lost = 0
         self.after_menu = ""
+        self.after_close = ""
         self.menu_refused = False
+        self.executed = False
+        self.pictures = []
 
     def call(self, tool, arguments=None, timeout=120.0):
         self.requests.append((tool, arguments or {}))
@@ -51,11 +54,19 @@ class PlayedAltium:
         if tool == "app_menu":
             if self.menu_refused:
                 return {"ok": False, "reason": "UI automation is disabled"}
-            self.dialogs = [{"title": self.after_menu}]
+            title = self.after_menu.pop(0) if isinstance(self.after_menu, list) else self.after_menu      # a list: one title for each press
+            self.dialogs = [{"title": title}]
             return {"opened": True}
         if tool == "app_press_dialog_button":
-            self.dialogs = []
+            if arguments["button_caption"] == "Execute Changes":
+                self.executed = bool(arguments.get("allow_irreversible"))                                # the change order stays open, ticked
+                return {"pressed": self.executed}
+            self.dialogs = [{"title": self.after_close}] if self.after_close else []
+            self.after_close = ""
             return {"pressed": True}
+        if tool == "app_screenshot":
+            self.pictures.append((arguments["dialog_title"], arguments["path"], self.executed))
+            return {"ok": True, "path": arguments["path"]}
         if tool == "pcb_run_drc":
             return [{"violation_count": 3, "report_stopped_at_limit": False, "drc_confirmed": True,
                      "report_rules": [{"rule": "Clearance Constraint", "violations": 2}, {"rule": "Un-Routed Net", "violations": 1}, {"rule": "Width", "violations": 0}]}]
@@ -137,6 +148,23 @@ class SaveTests(unittest.TestCase):
         self.board.write_bytes(b"not a compound file")
         self.assertTrue(live_safe.board_file_problems(self.board)[0].startswith("the file cannot be read"))
 
+    def test_models_stored_once_and_marks_of_the_rule_check_are_no_loss(self):
+        models = [{"ID": "{A}", "NAME": "header.step"}, {"ID": "{B}", "NAME": "header.step"}, {"ID": "{C}", "NAME": "chip.step"}]
+        marks = {"TSilkToSilkClearanceViolation/Data": b"m" * 40, "TSilkToSolderMaskClearanceViola/Header": b"m" * 4}
+        held = dict(WHOLE, **{"Models/Data": _text_records(models), "Models/0": b"a" * 90, "Models/1": b"a" * 90, "Models/2": b"c" * 50}, **marks)
+        write_board(self.board, held)
+        before = live_safe.stream_sizes(self.board)
+        # Altium found the two equal models and stored one; the rule check was clean, so its marks were left out
+        merged = dict(WHOLE, **{"Models/Data": _text_records(models[1:]), "Models/0": b"a" * 90, "Models/1": b"c" * 50})
+        write_board(self.board, merged)
+        self.assertEqual(live_safe.board_file_problems(self.board, before), [])
+        # a save that stopped among the models: the table lists three, one stream is there
+        write_board(self.board, dict(WHOLE, **{"Models/Data": _text_records(models), "Models/0": b"a" * 90, "Models/1": b""}))
+        self.assertEqual(live_safe.board_file_problems(self.board, before),
+                         ["the table of embedded models lists 3 and 2 of them are missing or empty: Models/1, Models/2"])
+        write_board(self.board, {name: data for name, data in held.items() if name != "Texts6/Data"})   # any other stream is still missed
+        self.assertEqual(live_safe.board_file_problems(self.board, before), ["stream Texts6/Data was there before the save and is gone"])
+
     def test_old_copies_are_thinned(self):
         for round_number in range(4):
             stamp = self.board.stat().st_mtime - 50
@@ -180,6 +208,39 @@ class ChecksTests(unittest.TestCase):
         self.altium.menu_refused = True                                             # a link without synthesised input cannot press a menu
         state = live_safe.transfer_state(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing)
         self.assertEqual((state["state"], state["reason"]), ("not_run", "UI automation is disabled"))
+
+    def test_the_change_order_is_photographed_before_it_is_closed(self):
+        picture = self.folder / "changes.png"
+        self.altium.after_menu = "Engineering Change Order"
+        state = live_safe.transfer_state(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing, picture=picture)
+        self.assertEqual((state["state"], state["picture"], state["left_open"]), ("changes", str(picture), []))
+        self.assertEqual(self.altium.pictures, [("Engineering Change Order", str(picture), False)])
+        self.altium.after_menu = "Comparator Results (No Differences)"              # nothing to photograph
+        state = live_safe.transfer_state(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing, picture=picture)
+        self.assertEqual((state["state"], state["picture"], len(self.altium.pictures)), ("in_sync", None, 1))
+
+    def test_a_transfer_is_executed_and_compared_again(self):
+        picture = self.folder / "executed.png"
+        self.altium.after_menu = ["Engineering Change Order", "Comparator Results (No Differences)"]
+        outcome = live_safe.execute_transfer(self.altium.call, self.folder / "Demo.PrjPcb", picture=picture, sleep=nothing)
+        self.assertEqual((outcome["executed"], outcome["state"], outcome["left_open"], outcome["picture"]), (True, "in_sync", [], str(picture)))
+        pressed = [(arguments["button_caption"], arguments.get("allow_irreversible", False))
+                   for tool, arguments in self.altium.requests if tool == "app_press_dialog_button"]
+        self.assertEqual(pressed, [("Execute Changes", True), ("Close", False), ("OK", False)])
+        self.assertEqual(self.altium.pictures, [("Engineering Change Order", str(picture), True)])     # taken after the execution: it shows the ticks
+
+    def test_a_transfer_with_nothing_to_do_or_with_a_question(self):
+        self.altium.after_menu = "Comparator Results (No Differences)"
+        outcome = live_safe.execute_transfer(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing)
+        self.assertEqual((outcome["executed"], outcome["state"]), (False, "in_sync"))
+        self.assertFalse(self.altium.executed)
+        self.altium.after_menu = "Engineering Change Order"
+        self.altium.after_close = "Confirm"                                         # something asked a question after the change order
+        outcome = live_safe.execute_transfer(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing)
+        self.assertEqual((outcome["executed"], outcome["state"], outcome["left_open"]), (True, "unknown", ["Confirm"]))
+        self.altium.menu_refused = True
+        outcome = live_safe.execute_transfer(self.altium.call, self.folder / "Demo.PrjPcb", sleep=nothing)
+        self.assertEqual((outcome["executed"], outcome["state"], outcome["reason"]), (False, "not_run", "UI automation is disabled"))
 
 
 if __name__ == "__main__":
