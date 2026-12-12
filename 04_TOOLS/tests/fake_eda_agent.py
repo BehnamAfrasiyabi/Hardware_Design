@@ -12,6 +12,7 @@ import sys
 
 INTERACTIONS = {
     "app_ping": "readonly",
+    "app_get_active_document": "readonly",
     "proj_get_focused": "readonly",
     "app_list_documents": "readonly",
     "proj_get_nets": "readonly",
@@ -49,6 +50,8 @@ def call_tool(name, arguments):
     fixture = load_fixture()
     record(name, arguments)
     if name == "app_ping":
+        if fixture.get("ping_silent"):
+            return None                      # no reply at all: how a ping that hangs looks from outside
         if fixture.get("loop_dead"):
             return text_result({"success": False, "message": "the polling loop does not answer"})
         return text_result(
@@ -61,8 +64,13 @@ def call_tool(name, arguments):
                 "saving_allowed": True,
                 "warnings": [],
                 "ui_automation": os.environ.get("EDA_AGENT_UI_AUTOMATION"),
+                "update_check": os.environ.get("EDA_AGENT_UPDATE_CHECK"),
             }
         )
+    if name == "app_get_active_document":
+        if fixture.get("all_silent"):
+            return None
+        return text_result({"file_path": fixture.get("active_document", ""), "modified": False})
     if name == "proj_get_focused":
         return text_result({"project_name": os.path.basename(fixture["project_path"]), "project_path": fixture["project_path"], "document_count": 3})
     if name == "app_list_documents":
@@ -111,6 +119,8 @@ def main():
             result = {"tools": [{"name": name, "description": "", "inputSchema": {"type": "object"}} for name in INTERACTIONS]}
         elif method == "tools/call":
             result = call_tool(message["params"]["name"], message["params"].get("arguments") or {})
+            if result is None:
+                continue
         else:
             sys.stdout.buffer.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32601, "message": "method not found"}}).encode("utf-8") + b"\n")
             sys.stdout.buffer.flush()

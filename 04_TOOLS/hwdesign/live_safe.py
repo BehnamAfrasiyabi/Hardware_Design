@@ -11,20 +11,25 @@ Every function takes ``call(tool, arguments, timeout)``, which sends one request
     save_board(call, board, backup_folder)            # File > Save, the file read back, a dated copy kept
     run_drc(call)                                     # the rule check as counts by rule
     place_copper(call, plan.payload(...))             # planned tracks and vias, in batches
+    with pours_held(call):                            # no repour after every edit while a plan is drawn
+        match_tracks(call, board.origin_mil, wanted_tracks(plan))   # the free tracks made those of a plan, net by net
+    repour(call)                                      # after the save: the pours poured again, one a request
     transfer_state(call, project, picture=png)        # whether Update PCB would change anything, and what
     execute_transfer(call, project, picture=png)      # the change order carried out and the comparison run again
 """
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import re
 import shutil
 import time
+from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .altium.pcbdoc import read_property_records
+from .altium.pcbdoc import LAYER_BOTTOM, LAYER_TOP, read_property_records
 from .cfb import CompoundFile, CompoundFileError
 
 REFUSED = {
@@ -40,6 +45,9 @@ _NUMBERED_MODEL = re.compile(r"^Models/\d+$")
 # Storages named after a class of violation (TSilkToSilkClearanceViolation, cut at 31 characters): Altium writes
 # them when the last rule check left violations and leaves them out when it was clean.
 _RULE_CHECK_MARKER = re.compile(r"^T[A-Z][A-Za-z]*/")
+# The lines of the connections that are not routed yet: a board on which everything is connected has none, so this
+# stream goes back to empty when the last gap is closed (a pour poured again over a pad it had left).
+_EMPTY_WHEN_DONE = ("Connections6/Data",)
 
 
 class Refused(RuntimeError):
@@ -108,7 +116,8 @@ def board_file_problems(path, before: Optional[Dict[str, int]] = None, emptied: 
     Two kinds of stream come and go in whole saves and are judged otherwise. The numbered streams of the embedded
     3D models: Altium stores two parts' equal models once, so their number falls when a model becomes a duplicate;
     what must hold is that every model the table lists is there. And the streams that mark the violations of the
-    last rule check, which a clean check leaves out.
+    last rule check, which a clean check leaves out. The stream of the unrouted connections may become empty: it
+    is empty on every board that is routed.
     """
     try:
         document = CompoundFile(path)
@@ -116,7 +125,7 @@ def board_file_problems(path, before: Optional[Dict[str, int]] = None, emptied: 
     except (CompoundFileError, OSError, ValueError) as failure:
         return [f"the file cannot be read as a compound file: {failure}"]
     problems = [f"stream {name} is missing or empty" for name in CORE_STREAMS if not sizes.get(name)]
-    allowed = set(emptied)
+    allowed = set(emptied) | set(_EMPTY_WHEN_DONE)
     for name, size in (before or {}).items():
         if _NUMBERED_MODEL.match(name) or _RULE_CHECK_MARKER.match(name):
             continue
@@ -236,6 +245,158 @@ def place_copper(call: Callable, payload: Dict[str, list], batch: int = 250) -> 
     if placed_tracks != len(tracks) or placed_vias != len(vias):
         raise RuntimeError(f"placed {placed_tracks} of {len(tracks)} tracks and {placed_vias} of {len(vias)} vias")
     return {"tracks": placed_tracks, "vias": placed_vias}
+
+
+# ------------------------------------------------------------------ a plan drawn on the board in front
+
+COPPER_LAYERS = ("TopLayer", "BottomLayer")
+
+
+@contextlib.contextmanager
+def pours_held(call: Callable):
+    """Altium's "Repour Polygons After Modification" set to "never" for a run of edits, and put back afterwards.
+
+    With "always" every scripted edit that touches a pour rebuilds that pour: on a board with two ground pours each
+    deleted track took three seconds, and a thousand edits with a repour each left an Altium that stopped answering.
+    Draw the plan inside this, save the board, and only then repour (``pcb_repour_polygons``, one polygon a call).
+    Yields the setting that was found ("always", "threshold" or "never"; "" when it could not be read, and then
+    nothing is changed).
+    """
+    state = call("pcb_polygon_repour_mode", {"mode": ""}, 60) or {}
+    found = str(state.get("mode") or "")
+    if found and found != "never":
+        call("pcb_polygon_repour_mode", {"mode": "never"}, 60)
+    try:
+        yield found
+    finally:
+        if found and found != "never":
+            call("pcb_polygon_repour_mode", {"mode": found}, 60)
+
+
+def repour(call: Callable, names: Optional[Sequence[str]] = None, wait: float = 540.0) -> List[dict]:
+    """The pours of the board in front poured again, one polygon a request; ``names``: only these, in this order.
+
+    For after a plan was drawn with the pours held and the board was SAVED: pouring is the one step that can take
+    minutes, and one request for two large pours has not come back. A polygon a request has; and with the board
+    saved before, no work depends on it. Returns a row per pour, ``{"name", "rebuilt", "seconds"}``; raises when a
+    pour is not found or was not rebuilt. Run the rule check and save again afterwards.
+    """
+    if names is None:
+        listed = call("pcb_get_polygons", {}, 120) or {}
+        names = [row["name"] for row in listed.get("polygons", []) if row.get("name")]
+    rows = []
+    for name in names:
+        started = time.monotonic()
+        reply = call("pcb_repour_polygons", {"names": [name]}, wait) or {}
+        if reply.get("not_found") or reply.get("failed") or not reply.get("repoured"):
+            raise RuntimeError(f"pour {name} was not poured again: not found {reply.get('not_found')}, failed {reply.get('failed')}")
+        rows.append({"name": name, "rebuilt": int(reply.get("rebuilt", 1)), "seconds": round(time.monotonic() - started, 1)})
+    return rows
+
+
+def track_key(net: str, layer: str, start, end, width: float) -> tuple:
+    """What makes two tracks the same: net, layer, the two ends (either way round, to a micrometre) and the width."""
+    ends = tuple(sorted([(round(start[0], 3), round(start[1], 3)), (round(end[0], 3), round(end[1], 3))]))
+    return (net, layer, ends, round(width, 3))
+
+
+def free_tracks(call: Callable, origin_mil) -> List[dict]:
+    """The routed tracks of the board in front, without those of footprints and pours: ``{"net", "layer", "start",
+    "end", "width"}`` in millimetres from the board origin (``origin_mil``: ``pcbgeom.Board.origin_mil``)."""
+    reply = call("obj_query", {"object_type": "eTrackObject", "properties": "Net,Layer,X1,Y1,X2,Y2,Width",
+                               "filter": "InComponent=false|InPolygon=false", "limit": 0}, 300) or {}
+    rows = []
+    for row in reply.get("objects", []):
+        if row.get("Layer") not in COPPER_LAYERS:
+            continue
+        rows.append({
+            "net": row.get("Net", ""), "layer": row["Layer"],
+            "start": (round((float(row["X1"]) - origin_mil[0]) * 0.0254, 4), round((float(row["Y1"]) - origin_mil[1]) * 0.0254, 4)),
+            "end": (round((float(row["X2"]) - origin_mil[0]) * 0.0254, 4), round((float(row["Y2"]) - origin_mil[1]) * 0.0254, 4)),
+            "width": round(float(row["Width"]) * 0.0254, 4),
+        })
+    return rows
+
+
+def wanted_tracks(board) -> List[dict]:
+    """The routed tracks of a planned board (a ``pcbgeom.Board`` such as ``layout.entries.Fixer.board``) in the form
+    ``match_tracks`` takes: tracks of footprints, of pours and keep-outs and of other layers are left out."""
+    rows = []
+    for track in board.tracks:
+        if track.component >= 0 or track.in_polygon or track.keepout or track.layer not in (LAYER_TOP, LAYER_BOTTOM):
+            continue
+        rows.append({"net": track.net, "layer": "TopLayer" if track.layer == LAYER_TOP else "BottomLayer",
+                     "start": (round(track.start[0], 4), round(track.start[1], 4)), "end": (round(track.end[0], 4), round(track.end[1], 4)),
+                     "width": round(track.width, 4)})
+    return rows
+
+
+def _track_row(track: dict, origin_mil) -> dict:
+    return {
+        "x1": round(track["start"][0] / 0.0254 + origin_mil[0], 4), "y1": round(track["start"][1] / 0.0254 + origin_mil[1], 4),
+        "x2": round(track["end"][0] / 0.0254 + origin_mil[0], 4), "y2": round(track["end"][1] / 0.0254 + origin_mil[1], 4),
+        "width": round(track["width"] / 0.0254, 4), "layer": track["layer"], "net_name": track["net"],
+    }
+
+
+def match_tracks(call: Callable, origin_mil, wanted: Sequence[dict], budget: float = 240.0, clock: Callable = time.monotonic) -> dict:
+    """Make the routed tracks of the board in front those of ``wanted``; returns what was done and what is left.
+
+    ``wanted``: every routed track the board is to hold, in the form ``free_tracks`` gives (``wanted_tracks(plan)``
+    for a planned board). The board is compared net by net and layer by layer. Where a net has a track the plan
+    does not hold, all its free tracks on that layer are taken up with one request and the planned ones are placed
+    (a request for each single track searches the whole board every time: seconds a track); where tracks are only
+    missing they are placed.
+
+    The comparison is made on the board as it is now, never on a file read earlier: after ``pcb_move_components``
+    Altium cuts the tracks of the nets of the moved parts anew (at junctions, at the middle of the pads, where two
+    lay on each other), so their segments are no longer those of the saved file though the copper is the same.
+
+    The work stops when ``budget`` seconds are used; a caller with a time limit of its own calls again, and every
+    call starts from the board as it is. Tracks without a net are not touched. Returns ``{"done", "groups_taken_up",
+    "tracks_taken_up", "tracks_placed", "only_on_board", "only_in_plan"}``; the last two are counted on the board
+    read once more at the end (both 0 when the board holds the plan).
+    """
+    started = clock()
+    wanted = [track for track in wanted if track["net"]]
+    wanted_by_group: Dict[Tuple[str, str], List[dict]] = defaultdict(list)
+    wanted_by_key: Dict[tuple, List[dict]] = defaultdict(list)
+    for track in wanted:
+        wanted_by_group[(track["net"], track["layer"])].append(track)
+        wanted_by_key[track_key(track["net"], track["layer"], track["start"], track["end"], track["width"])].append(track)
+    want = Counter({key: len(tracks) for key, tracks in wanted_by_key.items()})
+
+    def on_board() -> Counter:
+        return Counter(track_key(track["net"], track["layer"], track["start"], track["end"], track["width"])
+                       for track in free_tracks(call, origin_mil) if track["net"])
+
+    have = on_board()
+    counted = Counter((key[0], key[1]) for key in have.elements())
+    surplus = sorted({(key[0], key[1]) for key in (have - want)})
+    groups_taken = taken = placed = 0
+    done = True
+    for net, layer in surplus:
+        if clock() - started > budget:
+            done = False
+            break
+        reply = call("obj_delete", {"items": [{"object_type": "eTrackObject", "scope": "active_doc",
+                                               "filter": f"Net={net}|Layer={layer}|InComponent=false|InPolygon=false"}]}, 300) or {}
+        deleted = int(((reply.get("results") or [{}])[0]).get("deleted", 0))
+        if deleted != counted[(net, layer)]:
+            raise RuntimeError(f"net {net} on {layer}: {deleted} tracks were taken up where {counted[(net, layer)]} had been counted")
+        groups_taken += 1
+        taken += deleted
+        rows = [_track_row(track, origin_mil) for track in wanted_by_group.get((net, layer), [])]
+        if rows:
+            placed += place_copper(call, {"tracks": rows, "vias": []})["tracks"]
+    if done:
+        have = on_board()
+        rows = [_track_row(track, origin_mil) for key, count in (want - have).items() for track in wanted_by_key[key][:count]]
+        if rows:
+            placed += place_copper(call, {"tracks": rows, "vias": []})["tracks"]
+    have = on_board()
+    return {"done": done and not (have - want) and not (want - have), "groups_taken_up": groups_taken, "tracks_taken_up": taken, "tracks_placed": placed,
+            "only_on_board": sum((have - want).values()), "only_in_plan": sum((want - have).values())}
 
 
 def _open_transfer(call: Callable, project_file, sleep: Callable):

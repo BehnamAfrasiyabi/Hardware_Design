@@ -73,6 +73,10 @@ def safe_environment(allow_ui: bool = False) -> Dict[str, str]:
     """The environment the server runs in: no dashboard, and no synthesised input unless asked."""
     environment = dict(os.environ)
     environment["EDA_AGENT_DISABLE_DASHBOARD"] = "1"
+    # the server looks for its own updates once a day (a fetch from the network, in the background). Updating is
+    # the person's decision, so the look is off unless he has set the variable himself. A notice that is already
+    # stored still makes app_ping run git: see ping() and 04_TOOLS/eda-agent/README.md.
+    environment.setdefault("EDA_AGENT_UPDATE_CHECK", "0")
     environment["PYTHONIOENCODING"] = "utf-8"
     environment["PYTHONUTF8"] = "1"
     if not allow_ui:
@@ -174,14 +178,26 @@ class AltiumLink:
                     named.append(path)
         return sorted(set(named), key=str.lower)
 
-    def ping(self) -> Dict[str, Any]:
-        """Return the bridge's status, or raise when the loop in Altium does not answer."""
+    def ping(self, timeout: float = 30.0) -> Dict[str, Any]:
+        """Return the bridge's status, or raise when the loop in Altium does not answer.
+
+        ``app_ping`` does more than ask the loop (it compares script versions and looks for news of an update), and
+        one of those extras has hung while the loop itself was well. When it gives no reply, a plain question is put
+        to the loop instead: if that is answered the loop is alive, and the reply says so under ``ping_unanswered``.
+        """
         if self.client is None:
             raise LiveError("the link is not open")
         try:
-            reply = self.client.call_tool("app_ping", {}, timeout=60.0)
+            reply = self.client.call_tool("app_ping", {}, timeout=timeout)
         except McpError as error:
-            raise LiveError(f"app_ping: {error}") from error
+            try:
+                other = self.client.call_tool("app_get_active_document", {}, timeout=timeout)
+            except McpError:
+                raise LiveError(f"app_ping: {error}") from error
+            if other["is_error"]:
+                raise LiveError(f"app_ping: {error}") from error
+            return {"success": True, "pong": True, "ping_unanswered": str(error),
+                    "message": "app_ping gave no reply; the loop answers other tools (see 04_TOOLS/eda-agent/README.md)"}
         data = reply["data"] if isinstance(reply["data"], dict) else {}
         if reply["is_error"] or not data.get("success"):
             reason = _failure_text(data) if data else reply["text"].strip()[:400]

@@ -2031,7 +2031,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     review = commands.add_parser("review", help="the designer's own review of a finished stage, as a senior reviewer would look")
     review_commands = review.add_subparsers(dest="subcommand", metavar="<action>")
-    review_board = review_commands.add_parser("board", parents=[common], help="measure a saved .PcbDoc against the limits of the brief: vias at pads, gaps, edges, corners, silkscreen, pin names")
+    review_board = review_commands.add_parser("board", parents=[common], help="measure a saved .PcbDoc against the limits of the brief: vias at pads, gaps, edges, corners, how tracks meet their pads, silkscreen, pin names")
     review_board.add_argument("board", help="the saved .PcbDoc")
     review_board.add_argument("--brief", help="design brief of the project: its limits are used")
     review_board.add_argument("--limit", action="append", metavar="NAME=VALUE", help="one limit, e.g. via_hole_min=0.5 (repeatable; wins over the brief)")

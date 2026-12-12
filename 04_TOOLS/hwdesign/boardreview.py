@@ -46,6 +46,9 @@ DEFAULT_LIMITS = {
     "legend_reach": 4.5,           # a pin name is looked for within this distance of a pad
     "silk_tolerance": 0.03,        # text boxes are slightly larger than the ink
     "short_segment": 0.2,
+    "pad_entry_tolerance": 0.1,    # a track that touches a pad of its net goes to the middle of that pad, to within this; 0: not looked at
+    "pad_entry_large_pad": 5.0,    # mm2: on a pad at least this large an entry off the middle is a place to look, not a breach
+    "jog_offset_max": 1.0,         # a sideways step of a track smaller than this is reported; 0: not looked at
     "fiducials_min": 3,
     "assembly_sides": ["top", "bottom"],
     "smallest_passive": "",        # "0603": anything smaller among R, C, L is reported
@@ -66,6 +69,7 @@ DEFAULT_LIMITS = {
 }
 
 CHIP_SIZES = ["01005", "0201", "0402", "0603", "0805", "1206", "1210", "1812", "2010", "2512"]
+ENTRY_CORE = 0.3      # mm: the strip along the middle of a track by which its meeting with a pad is judged
 
 # what a printed pin name says about the net of the pad it stands at
 LEGENDS: List[Tuple[Tuple[str, ...], str]] = [
@@ -333,6 +337,238 @@ def _check_corners(board, limits, findings) -> dict:
     for length, track, side in degenerate[:60]:
         findings.add("short_segment", "warning", f"net {track.net}: track of no length ({side} layer): delete it", at=track.start, measure=length, side=side)
     return {"right_angle_corners": len(right), "acute_corners": len(acute), "off_angle_segments": len(off_angle), "short_segments": len(short) + len(degenerate)}
+
+
+def _routed(board) -> Dict[Tuple[int, str], List]:
+    by_net: Dict[Tuple[int, str], List] = defaultdict(list)
+    for track in board.tracks:
+        if track.layer in (LAYER_TOP, LAYER_BOTTOM) and track.component < 0 and not track.in_polygon and not track.keepout and track.net:
+            by_net[(track.layer, track.net)].append(track)
+    return by_net
+
+
+def line_offset(point, start, end) -> float:
+    """How far a point lies from the line through a segment, however far the segment itself reaches."""
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    length = math.hypot(dx, dy)
+    if length < 1e-9:
+        return math.hypot(point[0] - start[0], point[1] - start[1])
+    return abs((point[0] - start[0]) * dy - (point[1] - start[1]) * dx) / length
+
+
+def _carried_on(track, centre, tracks, tolerance: float) -> bool:
+    """Whether a segment that points at a centre and stops before it is carried on to it by the next piece of the track."""
+    near = min((track.start, track.end), key=lambda end: math.hypot(end[0] - centre[0], end[1] - centre[1]))
+    for other in tracks:
+        if other is track or other.length() < 0.01:
+            continue
+        if min(math.hypot(end[0] - near[0], end[1] - near[1]) for end in (other.start, other.end)) > 0.005:
+            continue
+        if line_offset(centre, other.start, other.end) <= tolerance and geom2d.point_segment_distance(centre, other.start, other.end) <= tolerance:
+            return True
+    return False
+
+
+def goes_to(track, centre, tracks, tolerance: float = 0.1) -> bool:
+    """Whether a segment goes to a centre: its line passes through it, and it ends there or its next piece does."""
+    if line_offset(centre, track.start, track.end) > tolerance:
+        return False
+    return geom2d.point_segment_distance(centre, track.start, track.end) <= tolerance or _carried_on(track, centre, tracks, tolerance)
+
+
+def _lands(board: pcbgeom.Board, side: str) -> List[List]:
+    """The pads of one side as lands: pads of one part and one net whose copper overlaps are one land (the two
+    variants of a module drawn into one footprint), every other pad is a land of its own."""
+    by_part: Dict[Tuple[str, str], List] = defaultdict(list)
+    lands: List[List] = []
+    for pad in board.pads:
+        if not pad.net or not pad.on_side(side):
+            continue
+        if pad.owner:
+            by_part[(pad.owner, pad.net)].append(pad)
+        else:
+            lands.append([pad])
+    for pads in by_part.values():
+        remaining = list(pads)
+        while remaining:
+            land = [remaining.pop(0)]
+            grew = True
+            while grew:
+                grew = False
+                for other in list(remaining):
+                    if any(member.shape(side).distance(other.shape(side)) == 0 for member in land):
+                        land.append(other)
+                        remaining = [pad for pad in remaining if pad is not other]
+                        grew = True
+            lands.append(land)
+    return lands
+
+
+def _tied(track, land, shapes, others, tracks) -> bool:
+    """Whether a segment on a land comes, within three pieces, from another pad of the same part: a pin tied to its
+    thermal pad, not a track brought to the land from elsewhere."""
+    def on(point, shape) -> bool:
+        dot = Shape.circle(point, 0.002)
+        return shape.box_gap(dot) == 0 and shape.distance(dot) == 0
+
+    for end in (track.start, track.end):
+        node, last = end, track
+        for _ in range(4):
+            if any(on(node, shape) for shape in others):
+                return True
+            if last is not track and any(on(node, shape) for shape in shapes):
+                break
+            following = [piece for piece in tracks if piece is not last and piece.length() >= 0.01
+                         and min(math.hypot(tip[0] - node[0], tip[1] - node[1]) for tip in (piece.start, piece.end)) <= 0.005]
+            if len(following) != 1:
+                break
+            piece = following[0]
+            node = piece.end if math.hypot(piece.start[0] - node[0], piece.start[1] - node[1]) <= 0.005 else piece.start
+            last = piece
+    return False
+
+
+def pad_entries(board: pcbgeom.Board, tolerance: float = 0.1) -> List[dict]:
+    """Routed segments that touch a pad of their net without going to the middle of it.
+
+    A track meets a pad from the front, from the side or at 45 degrees, and it ends in the middle of the pad: its
+    line passes through the centre. ``off_centre``: the copper of the segment touches the pad and its line misses
+    the centre by ``offset`` (a track along the side of a part, a bend at the edge of a pad). ``short_of_centre``:
+    the line points at the centre and the segment stops ``offset`` before it, with no next piece that carries it
+    on. Each row: ``{"kind", "pad", "net", "side", "offset", "at": centre of the pad, "area": of the pad, "track",
+    "tie"}``; ``tie``: the segment comes from another pad of the same part (a pin tied to its thermal pad).
+
+    A track is judged by its middle strip (``ENTRY_CORE`` wide at most): a supply track as wide as the pad it feeds
+    covers the corners of that pad wherever it bends, and what is seen is where its middle runs. Pads of one part
+    and one net that overlap are one land: its middle is the centre of any of them or of the land as a whole.
+    """
+    tracks = _routed(board)
+    found = []
+    for side in ("top", "bottom"):
+        layer = LAYER_TOP if side == "top" else LAYER_BOTTOM
+        for land in _lands(board, side):
+            first = land[0]
+            same_net = tracks.get((layer, first.net), [])
+            if not same_net:
+                continue
+            shapes = [pad.shape(side) for pad in land]
+            middles = [(pad.x, pad.y) for pad in land]
+            area = max(size[0] * size[1] for size in (pad.top if (side == "top" or pad.layer != LAYER_MULTI) else pad.bottom for pad in land))
+            if len(land) > 1:
+                boxes = [shape.box for shape in shapes]
+                left, low = min(box[0] for box in boxes), min(box[1] for box in boxes)
+                right, high = max(box[2] for box in boxes), max(box[3] for box in boxes)
+                middles.append(((left + right) / 2.0, (low + high) / 2.0))
+                area = (right - left) * (high - low)
+            others = None
+            for track in same_net:
+                if track.length() < 0.01:
+                    continue
+                copper = Shape.track(track.start, track.end, min(track.width, ENTRY_CORE))
+                if not any(shape.box_gap(copper) == 0 and shape.distance(copper) == 0 for shape in shapes):
+                    continue
+                worst = None
+                for middle in middles:
+                    if goes_to(track, middle, same_net, tolerance):
+                        worst = None                   # drawn to this middle, in one piece or in two
+                        break
+                    offset = line_offset(middle, track.start, track.end)
+                    reach = geom2d.point_segment_distance(middle, track.start, track.end)
+                    measure = (offset, "off_centre", middle) if offset > tolerance else (reach, "short_of_centre", middle)
+                    if worst is None or measure[0] < worst[0]:
+                        worst = measure
+                if worst is None:
+                    continue
+                if others is None:
+                    others = [pad.shape(side) for pad in board.pads if first.owner and pad.owner == first.owner and pad.on_side(side)
+                              and not any(pad is member for member in land)]
+                found.append({
+                    "kind": worst[1], "pad": f"{first.owner}.{first.name}", "net": first.net, "side": side, "offset": round(worst[0], 3),
+                    "at": worst[2], "area": round(area, 3), "track": track, "tie": _tied(track, land, shapes, others, same_net),
+                })
+    return found
+
+
+def jogs(board: pcbgeom.Board, offset_max: float = 1.0) -> List[dict]:
+    """Sideways steps of a track: a short piece between two runs of the same heading.
+
+    ``offset`` is how far the second run lies beside the line of the first. A step is not a fault where it brings a
+    track to the middle of a pad; anywhere else the track can be drawn straight, or a part moved a little.
+    Each row: ``{"net", "side", "offset", "length", "at", "to", "before", "after"}`` (lengths of the two runs).
+    """
+    landings: Dict[Tuple[str, str], List[Shape]] = defaultdict(list)
+    for pad in board.pads:
+        for side in ("top", "bottom"):
+            if pad.on_side(side):
+                landings[(side, pad.net)].append(pad.shape(side))
+    for via in board.vias:
+        for side in ("top", "bottom"):
+            landings[(side, via.net)].append(via.shape())
+    found = []
+    for (layer, net), tracks in _routed(board).items():
+        side = "top" if layer == LAYER_TOP else "bottom"
+        targets = landings.get((side, net), [])
+
+        def lands(point) -> bool:
+            dot = Shape.circle(point, 0.002)
+            return any(target.box_gap(dot) == 0 and target.distance(dot) == 0 for target in targets)
+
+        nodes: Dict[Tuple[float, float], List] = defaultdict(list)
+        for track in tracks:
+            if track.length() < 0.01:
+                continue
+            first, second = (round(track.start[0], 3), round(track.start[1], 3)), (round(track.end[0], 3), round(track.end[1], 3))
+            nodes[first].append((second, track))
+            nodes[second].append((first, track))
+        for track in tracks:
+            length = track.length()
+            if length < 0.01:
+                continue
+            first, second = (round(track.start[0], 3), round(track.start[1], 3)), (round(track.end[0], 3), round(track.end[1], 3))
+            if len(nodes[first]) != 2 or len(nodes[second]) != 2 or lands(first) or lands(second):
+                continue
+            before = next(item for item in nodes[first] if item[1] is not track)
+            after = next(item for item in nodes[second] if item[1] is not track)
+            run_in = math.hypot(first[0] - before[0][0], first[1] - before[0][1])
+            run_out = math.hypot(after[0][0] - second[0], after[0][1] - second[1])
+            if run_in < 0.01 or run_out < 0.01:
+                continue
+            heading_in = ((first[0] - before[0][0]) / run_in, (first[1] - before[0][1]) / run_in)
+            heading_out = ((after[0][0] - second[0]) / run_out, (after[0][1] - second[1]) / run_out)
+            if heading_in[0] * heading_out[0] + heading_in[1] * heading_out[1] < 0.999:
+                continue
+            offset = abs(heading_in[0] * (second[1] - first[1]) - heading_in[1] * (second[0] - first[0]))
+            if 0.005 < offset <= offset_max:
+                found.append({"net": net, "side": side, "offset": round(offset, 3), "length": round(length, 3), "at": first, "to": second,
+                              "before": round(run_in, 3), "after": round(run_out, 3)})
+    return found
+
+
+def _check_entries(board, limits, findings, notes) -> None:
+    tolerance = limits["pad_entry_tolerance"]
+    if tolerance and tolerance > 0:
+        every = pad_entries(board, tolerance)
+        # a pin tied to the thermal pad beside it meets that pad wherever the pin stands: not an entry to judge
+        rows = [row for row in every if not (row["tie"] and row["area"] >= limits["pad_entry_large_pad"])]
+        if len(every) > len(rows):
+            notes["pins_tied_to_a_large_pad"] = len(every) - len(rows)
+        for row in sorted(rows, key=lambda item: (item["area"] >= limits["pad_entry_large_pad"], -item["offset"]))[:120]:
+            severity = "warning" if row["area"] >= limits["pad_entry_large_pad"] else "error"
+            if row["kind"] == "off_centre":
+                message = f"track {row['net']} meets pad {row['pad']} {row['offset']:.2f} mm off its middle ({row['side']} layer): a track goes to the middle of a pad, from the front, the side or at 45 degrees"
+            else:
+                message = f"track {row['net']} stops {row['offset']:.2f} mm short of the middle of pad {row['pad']} ({row['side']} layer)"
+            findings.add("pad_entry", severity, message, at=row["at"], measure=row["offset"], side=row["side"], pad=row["pad"])
+        if len(rows) > 120:
+            findings.add("pad_entry", "note", f"{len(rows) - 120} more entries off the middle of a pad not listed")
+        notes["pad_entries_off_the_middle"] = {"segments": len(rows), "pads": len({row["pad"] for row in rows})}
+    reach = limits["jog_offset_max"]
+    if reach and reach > 0:
+        steps = jogs(board, reach)
+        for step in sorted(steps, key=lambda item: item["offset"])[:60]:
+            findings.add("jog", "warning", f"net {step['net']}: sideways step of {step['offset']:.2f} mm in a track on the {step['side']} layer: draw it straight, or move a part a little",
+                         at=step["at"], measure=step["offset"], side=step["side"])
+        notes["sideways_steps"] = len(steps)
 
 
 def _check_currents(board, limits, findings, notes) -> None:
@@ -763,6 +999,15 @@ def _check_silk(board, limits, findings, notes) -> None:
             box = component.pad_box() if component.side == side else None
             if box:
                 part_grid.add(_box_shape(box), component)
+        line_grid = Grid(3.0)    # what is drawn in silk: the outlines of the parts, and free lines
+        for track in board.tracks:
+            if track.layer == layer and not track.keepout and track.length() > 0:
+                line_grid.add(Shape.track(track.start, track.end, track.width), track.component)
+        for arc in board.arcs:
+            if arc.layer == layer and not arc.keepout:
+                points = pcbgeom.arc_points(arc.centre, arc.radius, arc.start_angle, arc.end_angle)
+                for start, end in zip(points[:-1], points[1:]):
+                    line_grid.add(Shape.track(start, end, arc.width), arc.component)
         for index, text in enumerate(texts):
             shape = boxes[id(text)]
             label = f"designator {text.content}" if text.is_designator else f"text '{text.content}'"
@@ -783,6 +1028,14 @@ def _check_silk(board, limits, findings, notes) -> None:
                 if gap < limits["silk_to_silk_min"] - limits["silk_tolerance"]:
                     other_label = f"designator {other.content}" if other.is_designator else f"text '{other.content}'"
                     findings.add("silk_on_silk", "error", f"{label} and {other_label} are {'on each other' if gap == 0 else f'{gap:.2f} mm apart'}", at=(text.x, text.y), measure=gap, side=side)
+            for line_index in line_grid.near(shape, limits["silk_to_silk_min"]):
+                line_shape, owner = line_grid.items[line_index]
+                gap = shape.distance(line_shape)
+                if gap < limits["silk_to_silk_min"] - limits["silk_tolerance"]:
+                    whose = f"the outline of {board.components[owner].designator}" if owner >= 0 else "a line of the silkscreen"
+                    findings.add("silk_on_outline", "error", f"{label} is {'on' if gap == 0 else f'{gap:.2f} mm from'} {whose}: a name printed beside a part is a text of its own "
+                                 "and stays behind when the part is moved", at=(text.x, text.y), measure=gap, side=side)
+                    break
             if text.is_designator and text.component >= 0:
                 own = board.components[text.component]
                 own_box = own.body_box()
@@ -887,6 +1140,7 @@ def review_board(board: pcbgeom.Board, limits: Optional[dict] = None, exceptions
     _check_between_pads(board, findings)
     _check_connectivity(board, merged, findings, notes)
     notes["routing"] = _check_corners(board, merged, findings)
+    _check_entries(board, merged, findings, notes)
     _check_currents(board, merged, findings, notes)
     _check_parts(board, merged, findings, notes)
     _check_edges(board, merged, findings, notes)

@@ -212,6 +212,24 @@ class BoardReviewTests(unittest.TestCase):
         board.texts.pop()
         self.assertIn("designator_missing", kinds(boardreview.review_board(board, {"fiducials_min": 0})))
 
+    def test_a_name_left_behind_by_a_moved_part_lies_on_its_outline(self):
+        from hwdesign.layout import place
+
+        board = make_board()
+        point = add_part(board, "TP1", 20, 15, [("1", "VBAT", 0, 0, 1.5, 1.5, 0)], footprint="TP_1.5")
+        corners = [(18.4, 13.4), (21.6, 13.4), (21.6, 16.6), (18.4, 16.6)]
+        for start, end in zip(corners, corners[1:] + corners[:1]):                      # the outline of the part, in silk
+            board.tracks.append(pcbgeom.Track(net="", layer=33, start=start, end=end, width=0.15, component=point.index, in_polygon=False, keepout=False))
+        text(board, "VBAT", 22.3, 14.6)                                     # the name of the test point: a text of its own, beside it
+        self.assertEqual(boardreview.review_board(board, {"fiducials_min": 0})["findings"], [])
+        moved = place.moved(board, {"TP1": {"x": 20.8}})                    # the part moves 0.8 mm: its outline goes with it, the name stays
+        report = boardreview.review_board(moved, {"fiducials_min": 0})
+        self.assertEqual(kinds(report, "error"), ["silk_on_outline"])
+        self.assertIn("text 'VBAT' is on the outline of TP1", report["findings"][0]["message"])
+        board.tracks.append(pcbgeom.Track(net="", layer=33, start=(22.0, 14.5), end=(30.0, 14.5), width=0.15, component=-1, in_polygon=False, keepout=False))
+        report = boardreview.review_board(board, {"fiducials_min": 0})      # a free line drawn through the text
+        self.assertIn("text 'VBAT' is on a line of the silkscreen", report["findings"][0]["message"])
+
     def test_parts_inside_another_footprint_are_alternates(self):
         board = make_board()
         add_part(board, "U3", 20, 15, [(str(index), "", dx, dy, 1.5, 1.5, 1.0) for index, (dx, dy) in enumerate([(-8, -6), (8, -6), (8, 6), (-8, 6)], 1)], footprint="MODULE")

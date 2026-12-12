@@ -163,6 +163,30 @@ class LiveLinkTests(unittest.TestCase):
             with live.AltiumLink(allow_ui=True) as link:
                 self.assertEqual(link.ping()["ui_automation"], "1")
 
+    def test_the_server_does_not_look_for_updates_unless_the_person_asks(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("EDA_AGENT_UPDATE_CHECK", None)
+            self.assertEqual(live.safe_environment()["EDA_AGENT_UPDATE_CHECK"], "0")
+            with live.AltiumLink() as link:
+                self.assertEqual(link.ping()["update_check"], "0")
+        with mock.patch.dict(os.environ, {"EDA_AGENT_UPDATE_CHECK": "1"}):         # what the person has set is kept
+            self.assertEqual(live.safe_environment()["EDA_AGENT_UPDATE_CHECK"], "1")
+
+    def test_a_ping_without_a_reply_is_followed_by_a_plain_question(self):
+        self.fixture["ping_silent"] = True
+        self._write_fixture()
+        with live.AltiumLink() as link:
+            reply = link.ping(timeout=1.0)
+        self.assertEqual((reply["success"], reply["pong"]), (True, True))
+        self.assertIn("no reply", reply["ping_unanswered"])
+        self.assertEqual([call["tool"] for call in self._calls()], ["app_ping", "app_get_active_document"])
+        self.fixture["all_silent"] = True                                           # nothing answers: the loop is not there
+        self._write_fixture()
+        with live.AltiumLink() as link:
+            with self.assertRaises(live.LiveError) as raised:
+                link.ping(timeout=0.5)
+        self.assertIn("app_ping", str(raised.exception))
+
     def test_a_loop_that_does_not_answer_says_how_to_start_it(self):
         self.fixture["loop_dead"] = True
         self._write_fixture()

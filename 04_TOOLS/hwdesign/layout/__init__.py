@@ -5,7 +5,9 @@
     router = world.build(board, clearance=0.254, default_width=0.254, widths={"+5V": 1.0})
     router.route_net("SDA")                                    # searched
     router.draw("+5V", TOP, Pen(10, 20).go("E", x=18).go("NE", y=24).points, 1.0)   # drawn by the designer
-    report = boardreview.review_board(plan.as_board(board, router), limits)       # judged before it is sent
+    fixer = entries.Fixer(plan.as_board(board, router), clearance=0.254)          # the ends brought to the middle of the pads
+    fixer.fix_all()
+    report = boardreview.review_board(fixer.board, limits)     # judged before it is sent
     change = plan.difference(board, router)                    # what to delete and place on the saved board
 
     ground.tie_to_plane(router, board, "C7.2")                 # a lone ground pad tied to the plane
@@ -16,6 +18,6 @@
     rows = silk.placements(placer.run(silk.designator_jobs(board)))
     report = boardreview.review_board(silk.with_texts(board, rows), limits)       # judged before it is sent
 
-``route``, ``world``, ``ground`` and ``silk`` need numpy (scipy is used when installed); ``plan`` needs nothing beyond the
-standard library.
+``route``, ``world``, ``ground`` and ``silk`` need numpy (scipy is used when installed); ``plan``, ``place`` and ``entries``
+need nothing beyond the standard library.
 """

@@ -1,8 +1,8 @@
 {
   "schema": "hwdesign.style_profile/1",
   "owner": "Behnam Afrasyabi",
-  "revision": 35,
-  "updated": "2026-12-11",
+  "revision": 37,
+  "updated": "2026-12-12",
   "rules": [
     {
       "id": "PARTS.FOOTPRINT_LIBRARIES",
@@ -363,6 +363,28 @@
       ]
     },
     {
+      "id": "PCB.NO_SMALL_BENDS",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "A track has no very small bends. Where a small sideways step would be needed, the track is drawn straight and in one piece: by drawing it anew, or by moving a part or a group of parts a little.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-12",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-12; his example: a connector and the resistor it feeds, where shifting the group above a little makes the step unnecessary."
+        }
+      ]
+    },
+    {
       "id": "PCB.NO_TRACK_THROUGH_SMALL_PARTS",
       "key": "",
       "context": "",
@@ -425,6 +447,28 @@
           "action": "stated by the engineer",
           "by": "Behnam Afrasyabi",
           "note": "Stated by the engineer in conversation on 2026-12-11."
+        }
+      ]
+    },
+    {
+      "id": "PCB.PAD_ENTRY",
+      "key": "",
+      "context": "",
+      "category": "PCB design",
+      "mode": "explicit",
+      "checkable": false,
+      "expected": null,
+      "statement": "A track meets the pad of a part from the front, from the side or at 45 degrees, and it goes to the middle of the pad. It does not run along the side of a part into its pad.",
+      "confidence": "",
+      "source": "explicit",
+      "evidence": {},
+      "status": "APPROVED",
+      "history": [
+        {
+          "date": "2026-12-12",
+          "action": "stated by the engineer",
+          "by": "Behnam Afrasyabi",
+          "note": "Stated by the engineer in conversation on 2026-12-12, with his own correction of two resistors as the example."
         }
       ]
     },

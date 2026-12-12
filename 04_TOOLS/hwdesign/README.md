@@ -533,10 +533,12 @@ ones from `--limit name=value`, the rest from the defaults in `boardreview.py`.
 | `via_at_pad` | A via in, touching or nearer than the limit to a soldered pad, of any net. |
 | `track_between_pads` | A track of another net between the two pads of a small part. |
 | `corner`, `off_angle`, `short_segment` | Corners sharper than a right angle, right angles, segments off the 45-degree grid, short pieces with a free end, tracks of no length. A slanted join that lies inside one pad is not seen on the board and is not reported; a short piece held at both ends is a jog, not a stray piece. |
+| `pad_entry` | A track that touches a pad of its net without going to the middle of it: one that runs along the side of a part into its pad or bends where its copper lies on the pad (`off its middle`), or one that points at the middle and stops before it. A track meets a pad from the front, from the side or at 45 degrees. Judged by the middle strip of the track (0.3 mm at most), to within `pad_entry_tolerance` (0.1 mm; 0 switches it off). On a pad of `pad_entry_large_pad` (5 mm2) or more it is a place to look, not a breach: a wide supply track into a large pad is drawn by hand. Two overlapping pads of one part and one net (two variants of a module in one footprint) are one land; a pin tied to the thermal pad beside it is counted in the notes and not judged. |
+| `jog` | A sideways step of a track: a short piece between two runs of the same heading, smaller than `jog_offset_max` (1 mm; 0 switches it off). A place to look: such a track is drawn straight, or a part is moved a little (`layout/entries.py`); what stays is a step that a pin pitch or a clearance forces. |
 | `track_current` | Segments of a net narrower than its current asks (IPC-2221, outer layer). One current per net: a branch to a small load is narrow by right, so this is a place to look, not a fault. |
 | `conveyor_side` | Machine assembly: parts in the strip (`rail_margin`, usually 5 mm) along the two opposite sides the conveyor holds (`rail_sides`), measured from the part's own edge (pads and drawn body). A fiducial counts by the opening of its mark: under the rail the machine cannot see it. With no sides named, any free pair will do; the notes give the free strip of every side. |
 | `part_gap`, `part_at_edge`, `outside_board`, `assembly_side`, `package_size` | Pads of neighbours too close; parts near the edge (edge connectors excepted); parts on the wrong side or smaller than wanted. Parts inside the footprint of another part are taken as alternates of it. |
-| `silk_on_pad`, `silk_on_silk`, `silk_size`, `designator_missing`, `designator_far`, `designator_ambiguous` | Printed text against pad openings and other text, its size, and whether a designator reads as its own part's. |
+| `silk_on_pad`, `silk_on_silk`, `silk_on_outline`, `silk_size`, `designator_missing`, `designator_far`, `designator_ambiguous` | Printed text against pad openings, other text and the drawn lines of the silkscreen (the outline of a part: a name printed beside a test point is a text of its own and stays behind when the part is moved), its size, and whether a designator reads as its own part's. |
 | `legend` | A pin name printed at a pad whose net is another one, while a different pad of that part carries the named net. |
 | `height`, `screw_head`, `no_3d_body`, `fiducials`, `test_point` | Parts over the height of their zone, copper or parts under a screw head, parts without a 3D body, fiducials and test points that are missing. |
 
@@ -641,10 +643,19 @@ structures, not faults.
 | `layout/place.py` | `moved(board, {"D10": {"x": …, "y": …, "rotation": 90}})`: a copy of the board with parts moved and turned, pads, footprint silk and texts with them, for the review to judge a placement before anything moves; `payload(...)`: the same moves for the bridge. |
 | `layout/ground.py` | `model(router, board)`: where the pours of both layers can be, their connected groups, and the pads of the ground net the main group does not reach; `tie_to_plane(router, board, pad)`: a short top track from such a pad to a via in solid bottom pour, a web of solder mask away from every pad; `stitch(router, board, surface)`: stitching vias on a staggered grid, only where both layers are solid pour, clear of parts, print, openings and edges. |
 | `layout/plan.py` | `as_board(board, router)`: the plan as a board, so that `review board` measures it before it exists; `difference(board, router)`: what to delete and what to place, leaving what is already there; `payload(...)`: the rows the bridge places, in mil. |
+| `layout/entries.py` | How tracks meet pads, corrected as a plan (needs no `numpy`). `Fixer(board, clearance=…, exceptions=…, protect=["R1.1"], large_pad=5.0, keep_out={"top": [box, …]})`: `fix_all()` takes up the piece of every track that touches a pad off its middle, from a corner before the pad, and draws it again with at most three segments on the 45-degree grid (straight on, one bend clear of the pad, or a step and a straight entry; the pin of an IC or a connector is met along or square across it), keeping the clearance to every other net and the board edge and leaving no net apart; a row per pad says `fixed`, or `left` with the reason. `cut`, `draw` (points or pad names), `move_via` and `tidy` are for what is drawn by hand in the same plan. `fixer.board` is the plan to review; `fixer.deleted`, `fixer.placed`, `fixer.moved_vias` are the difference. `nudge(board, parts, …)` moves small parts by up to `largest` (0.6 mm) where that puts a pad on the line of its track and leaves fewer corners, with the gap to the neighbours kept; `shifts_that_straighten` and `part_cost` are its measures. |
 
-The order of work: read the saved board, build the world, route or draw, review the plan (`boardreview.review_board`
-on `plan.as_board`), then place only the difference through the bridge and review the saved board again. A fault
-found in the plan costs seconds; found on the board it costs a round through Altium.
+The order of work: read the saved board, build the world, route or draw, bring the ends of the tracks to the
+middle of their pads (`entries.Fixer` on `plan.as_board`: a search ends a track anywhere on the copper of a pad),
+review the plan (`boardreview.review_board`), then place only the difference through the bridge and review the
+saved board again. A fault found in the plan costs seconds; found on the board it costs a round through Altium.
+
+A routed board whose tracks are to be straightened is planned the same way, in this order: (1) the moves that
+make a track straight, a single part with `nudge` or a group of parts by hand (`place.moved`), since a track that
+needs no step is better than a step drawn well; (2) the runs that are to be one line, by hand (`cut`, `draw`,
+`move_via`); (3) `fix_all()` for everything else; (4) the review of `fixer.board`, where `pad_entry` must be
+empty apart from the large pads and every `jog` that is left has a reason; (5) the names printed beside moved
+parts and their designators. Only then is anything sent to Altium ("A plan drawn on the board in front" below).
 
 ## Silkscreen kit
 
@@ -729,11 +740,35 @@ A design session works on the live board through `hwdesign.live_safe`, which tak
 | `rules_without_descriptor(call)` | A rule with a number in an enumerated field: such a board cannot be saved. Read after every rule edit. |
 | `run_drc(call)` | The rule check as counts by rule. |
 | `place_copper(call, plan.payload(...))`, `send_in_batches` | Long lists sent in parts and counted: fewer placed than sent raises. A via row must name its net as `net`, a track row as `net_name`; the wrong key is placed without a net and without a word, so it is refused. |
+| `with pours_held(call):` | A repour after every edit. With Altium's "Repour Polygons After Modification" at "always" each scripted edit that touches a pour rebuilds it (three seconds a track on a board with two ground pours; a thousand such edits left an Altium that no longer answered). The setting is read, put to "never" for the run and put back afterwards, also when the run fails. |
+| `match_tracks(call, board.origin_mil, wanted_tracks(plan))` | A plan drawn as hundreds of single edits. The free tracks of the board in front are compared with the plan net by net and layer by layer, as they are now (`free_tracks`): a net that holds a track the plan does not is taken up on that layer with one request and its planned tracks are placed; elsewhere what is missing is placed. It stops at its time budget and says what is left, so that it can be called again; a count that does not fit raises. |
+| `repour(call)` | A repour that does not come back with unsaved work behind it: for after the save, one polygon a request. |
 | `transfer_state(call, project, picture=png)` | Whether Design > Import Changes would change the board: "No Differences" or a change order, which is closed again and never executed by this function. With `picture` the change order is photographed first: its grid has no window text, the picture is what tells which changes it lists. The menu is pressed by synthesised input, so the link must be opened with `allow_ui=True`; otherwise the state is `not_run`. |
 | `execute_transfer(call, project, picture=png)` | The change order carried out (Execute Changes, Close) and the comparison run again; the picture shows the ticks of its Check and Done columns. For what only a transfer settles: the parameters of a part and its place in the component classes after the part was replaced on the board. Read the list first and save the board before: it executes whatever the list holds. A dialog left open afterwards gives the state `unknown`. |
 
 The offline checks stay the quick ones (`hwd netlist compare`, `hwd review board`, `hwd review saves`); these are
 for what only Altium can say.
+
+A plan drawn on the board in front (many tracks taken up and drawn, parts moved a little) goes this way, each
+step in a request of its own that ends well inside the time a call may take:
+
+1. A dated copy of the board as it stands (`save_board` when it has unsaved edits, else a copy of the file): it
+   is what the result is compared with, and what is gone back to.
+2. `with pours_held(call):` for all that follows up to the save.
+3. The parts: `pcb_move_components` with `place.payload(...)`. Altium cuts the tracks of their nets anew when
+   parts move, so nothing is compared with a file read before this step.
+4. The tracks: `match_tracks(call, board.origin_mil, wanted_tracks(fixer.board))`, called again until it answers
+   `done`.
+5. Vias that move: the old one taken up (`obj_delete` by net and place), the new one placed (`place_copper`),
+   its covering by solder mask set as the old one had it (`pcb_set_via_tenting`).
+6. Designators and free texts that belong to moved parts (`obj_modify`), read back.
+7. `save_board` (label it "before repour"), then `repour(call)`, `run_drc`, and the `save_board` that counts.
+8. Proof, on the saved file: `review board` (no finding to correct), `review saves <copy of step 1> <file>` (the
+   moved parts, the copper of the nets that were meant, the texts, the pours and nothing else),
+   `netlist compare`, and `transfer_state` (no differences).
+
+`AltiumLink.ping()` asks a plain question when `app_ping` gives no reply (`ping_unanswered` in its answer): a
+ping that hangs on news of an update is not a dead loop (`../eda-agent/README.md`).
 
 A part replaced on the board (the height of its footprint, a corrected silkscreen) goes this way, and
 `04_TOOLS/eda-agent/README.md` says why each step is there: set the footprint in its library and read the library
@@ -780,9 +815,9 @@ Client configuration formats change; check the client's own documentation if a s
 
 ## Verification status
 
-- 406 automated tests. 397 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
+- 438 automated tests. 429 build synthetic Altium files, fabrication files and workbooks, make up the suppliers' answers
   and use a stand-in for eda-agent, so they need no real project, no library, no network and no Altium
-  (22 of them write a workbook and are skipped where `openpyxl` is missing; one writes through
+  (21 of them write a workbook and are skipped where `openpyxl` is missing; one writes through
   Windows' structured storage and is skipped where `pywin32` is missing); 8 run the readers against
   real projects and are skipped unless `HWD_SAMPLE_PROJECTS` is set, and one reads every footprint of a folder
   of real libraries when `HWD_SAMPLE_LIBRARIES` is set:
@@ -833,6 +868,16 @@ Client configuration formats change; check the client's own documentation if a s
     board for two parts, by the same requests `live_safe.execute_transfer` sends; Altium's comparison then showed
     no difference and `review saves` the two heights alone. The function itself is tested against a bridge played
     by the tests and was run live where nothing differed.
+  - pad entries and small steps (`layout/entries.py`, `review board`), on that board after it had been routed to
+    "anywhere on the copper of a pad": 136 segments at 120 pads off the middle and 30 sideways steps before; after
+    the plan (44 parts moved by 0.005 to 1.3 mm, three vias moved, 467 tracks taken up and 298 drawn, the runs of
+    the supply path and of two connectors drawn by hand, about forty pads corrected by `fix_all`) no entry off the middle
+    apart from three large pads left by design, and 20 steps, each forced by a pin pitch or a clearance. The plan
+    was drawn on the live board with `pours_held` and `match_tracks`, saved, poured again one polygon a request:
+    rule check 0, `review board` nothing to correct, `review saves` the moved parts, the meant copper, the texts
+    and the pours and nothing else, Altium's comparison no differences. `repour` as a function is tested against
+    a bridge played by the tests; the same requests were sent by hand in that run. The first attempt of that run,
+    without the pours held, ended in an Altium that no longer answered (`../eda-agent/README.md`).
 - Live link, with Altium Designer 26.7.1 and eda-agent 0.8.1, on a sixth real project that is not in
   the corpus: `altium crosscheck` found Altium and the readers in full agreement. Comment, footprint
   and library reference were equal for 116 of 116 components, 369 of 369 pin names were equal, and 330
@@ -911,6 +956,11 @@ as the projects given; no rule has engineering authority until the engineer appr
 - The routing kit is for two-layer boards on a 0.1 mm raster; the ground model is a model: Altium's pours and its
   rule check stay the judges. The silkscreen kit places text at 0, 90, 180 and 270 degrees and knows two stroke
   fonts; a part that does not fill its box needs its body given (`body_shapes`, `open_parts`).
+- `layout/entries.py` draws at most three segments from a corner up to three corners before the pad; what needs
+  more room is left and named, and is drawn by hand or solved by moving a part. It does not move vias or groups of
+  parts by itself, takes pads as rectangles or ovals, and knows nothing of pairs that must stay together
+  (differential pairs, RF lines: name their pads in `protect`). `nudge` moves one part at a time. A step that is
+  left is not always a fault: two parts of different pin pitch can have only one of their two links straight.
 - An offline patch needs the document closed in Altium; a document that is open there is written over at the next
   save. Text places are not patched offline: the bridge writes them.
 - `review saves` does not compare dimensions, embedded fonts or the view and options of the board record.

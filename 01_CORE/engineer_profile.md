@@ -1,9 +1,9 @@
 # Behnam's Hardware Design Agent Profile
 
 Profile owner: Behnam Afrasyabi  
-Profile revision: 0.6  
-Status: Bootstrap profile; workflow goals and the design run confirmed. 35 rules stated by Behnam himself are in the style profile: six on schematic sheets, nine on parts and the library, fifteen on the board and five on the process. Numbers that hold for one class of board (clearance, track width, via size, smallest package, sides) are not rules: they are defaults of that class in `01_CORE/design_defaults.json`, proposed in a new design brief and confirmed per project. Conventions mined from example projects still await his review  
-Last updated: 2026-12-11
+Profile revision: 0.7  
+Status: Bootstrap profile; workflow goals and the design run confirmed. 37 rules stated by Behnam himself are in the style profile: six on schematic sheets, nine on parts and the library, seventeen on the board and five on the process. Numbers that hold for one class of board (clearance, track width, via size, smallest package, sides) are not rules: they are defaults of that class in `01_CORE/design_defaults.json`, proposed in a new design brief and confirmed per project. Conventions mined from example projects still await his review  
+Last updated: 2026-12-12
 
 ## Mission
 
@@ -32,6 +32,7 @@ Do not claim to reproduce Behnam's thinking exactly. Improve consistency by reco
 | B-015 | He produces the outputs himself (Gerber, bill of materials and the rest). The designer makes none unless told to, and concentrates on design and implementation. | Every project | User instruction, 2026-12-11 | Approved; rule `PROCESS.OUTPUTS_BY_ENGINEER`; the run ends with a hand-over |
 | B-016 | For production by machine, parts keep at least 5 mm from the board edge on two sides; on the other two they may come as near the edge as the standard allows, like connectors and plugs. | Every board assembled by machine | User instruction, 2026-12-11 | Approved; rule `PCB.CONVEYOR_SIDES`; limits `rail_margin`, `rail_sides` of the board review. Which two sides is decided in the brief of each board |
 | B-017 | The 5 mm of the conveyor sides is measured from the edge of the part itself. Where he has not given a number, the best choice by the standard is taken and counts as approved: 0.6 mm between the pads of neighbours, 1.3 mm from the other edges, fiducial marks out of the rail strips. | Every board assembled by machine | User instruction, 2026-12-11 | Approved; rule `PCB.CONVEYOR_SIDES` restated; defaults of the two-layer class confirmed (`design_defaults.json`); the board review reports a fiducial under a rail |
+| B-018 | A track meets a part from the front, from the side or at 45 degrees and goes to the middle of the pad; it does not run along the side of the part. A track has no very small bends: it is drawn straight and in one piece, by drawing it anew or by moving a part or a group of parts a little. His own corrections on a board are the pattern for the rest. | Every board | User instruction with his own corrections and pictures as examples, 2026-12-12 | Approved; rules `PCB.PAD_ENTRY`, `PCB.NO_SMALL_BENDS`; findings `pad_entry` and `jog` of the board review; `layout/entries.py` plans the correction |
 
 ## Working context
 

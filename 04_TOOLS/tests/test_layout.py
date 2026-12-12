@@ -13,7 +13,7 @@ from .test_review_brief_flow import add_part, chip, make_board, track
 try:
     import numpy  # noqa: F401
 
-    from hwdesign.layout import plan, route, world
+    from hwdesign.layout import entries, plan, route, world
 except ImportError:  # pragma: no cover - the kit is optional
     route = None
 
@@ -55,11 +55,20 @@ class RoutingKitTests(unittest.TestCase):
         self.assertEqual(result["connected"], 2)
         planned = plan.as_board(board, router)
         self.assertNotIn("SIG", boardreview.net_groups(planned))
-        report = boardreview.review_board(planned, {"clearance_min": 0.25, "track_width_min": 0.25, "fiducials_min": 0})
-        self.assertEqual([f["message"] for f in report["findings"] if f["severity"] == "error" and f["check"] != "unrouted"], [])
+        limits = {"clearance_min": 0.25, "track_width_min": 0.25, "fiducials_min": 0}
+        report = boardreview.review_board(planned, limits)
+        # the search ends a track on the copper of a pad: what is left to do is to bring it to the middle
+        self.assertEqual({f["check"] for f in report["findings"] if f["severity"] == "error"}, {"pad_entry"})
+        fixer = entries.Fixer(planned, clearance=0.25)
+        self.assertEqual({row["status"] for row in fixer.fix_all()}, {"fixed"})
+        self.assertNotIn("SIG", boardreview.net_groups(fixer.board))
+        report = boardreview.review_board(fixer.board, limits)
+        self.assertEqual([f["message"] for f in report["findings"] if f["severity"] == "error"], [])
         for _net, _layer, x1, y1, x2, y2, _width in router.tracks:                  # every segment straight or at 45 degrees
             angle = math.degrees(math.atan2(y2 - y1, x2 - x1)) % 45.0
             self.assertLess(min(angle, 45.0 - angle), 0.01)
+        for piece in fixer.board.tracks:
+            self.assertIsNotNone(entries.heading(piece.start, piece.end))
 
     def test_a_drawn_track_is_checked(self):
         board = small_board()

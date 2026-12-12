@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.3 - 2026-12-12
+- The engineer's rule for how a track is drawn, stated with his own corrections on a board as the example, and the
+  third live rework of that board, which applied it (`hwdesign` 0.5.3; 438 tests).
+  - Rules `PCB.PAD_ENTRY` (a track meets a pad from the front, the side or at 45 degrees and goes to its middle)
+    and `PCB.NO_SMALL_BENDS` (no small sideways step: the track is drawn straight, or a part is moved a little);
+    confirmed direction B-018; the decision `routing.style` of the brief carries the limits `pad_entry_tolerance`
+    and `jog_offset_max`, and the defaults of the two-layer class name them.
+  - `review board`: `pad_entry` (a track that touches a pad off its middle or stops before it; a warning on pads
+    of 5 mm2 and more; twin pads of a module are one land; a pin tied to its thermal pad is not judged), `jog`
+    (a sideways step smaller than 1 mm), `silk_on_outline` (a text on a drawn line of the silkscreen: the name
+    beside a test point that stayed behind when the part was moved).
+  - `layout/entries.py` (new): `Fixer` plans the correction of a routed board pad by pad, with at most three
+    segments on the 45-degree grid, the clearance kept and no net left apart; tracks, vias and whole runs drawn by
+    hand go into the same plan (`cut`, `draw`, `move_via`, `tidy`); `nudge` moves small parts a little where that
+    makes their tracks straight. The searched route of the routing kit is finished with it.
+  - `live_safe`: `pours_held` (no repour after every edit while a plan is drawn; the person's setting put back),
+    `match_tracks` and `wanted_tracks` (the free tracks of the board in front made those of a plan, net by net and
+    layer by layer, on the board as it is, within a time budget), `repour` (one polygon a request, after the
+    save); the save guard lets the stream of open connections become empty.
+  - `live`: the server is started without its daily look for updates; `ping` asks a plain question when
+    `app_ping` gives no reply, and says so.
+  - `04_TOOLS/eda-agent/README.md`: nine more traps (a repour after every edit, a repour of two pours in one
+    request, tracks cut anew when parts move, seconds for each single delete, a restart sent to a busy Altium, a
+    ping that hangs on news of an update and the local change that cures it, the empty stream of connections, the
+    names beside test points, the time limit of one call) and four rules that follow.
+  - Skill `05_pcb_design`: the rule as part of routing and placement; tracks of a routed board straightened, and a
+    plan drawn on the board in front, step by step. `AI_INSTRUCTIONS.md`, the reviewer's skill and the process
+    name the new findings and the order of the live work.
+  - `pyproject.toml` takes the version from the package.
+
 ## 0.7.2 - 2026-12-12
 - Second live rework of a finished board (two blocks changed places, 24 parts with their copper, texts and logos;
   two parts given the height of their footprint): what it showed is corrected here, and the checks it needed are

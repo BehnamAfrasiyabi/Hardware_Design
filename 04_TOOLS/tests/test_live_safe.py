@@ -148,6 +148,12 @@ class SaveTests(unittest.TestCase):
         self.board.write_bytes(b"not a compound file")
         self.assertTrue(live_safe.board_file_problems(self.board)[0].startswith("the file cannot be read"))
 
+    def test_the_list_of_open_connections_may_become_empty(self):
+        write_board(self.board, dict(WHOLE, **{"Connections6/Data": b"c" * 40}))     # one pad was not reached by its pour
+        before = live_safe.stream_sizes(self.board)
+        write_board(self.board, dict(WHOLE, **{"Connections6/Data": b""}))           # poured again: everything is connected
+        self.assertEqual(live_safe.board_file_problems(self.board, before), [])
+
     def test_models_stored_once_and_marks_of_the_rule_check_are_no_loss(self):
         models = [{"ID": "{A}", "NAME": "header.step"}, {"ID": "{B}", "NAME": "header.step"}, {"ID": "{C}", "NAME": "chip.step"}]
         marks = {"TSilkToSilkClearanceViolation/Data": b"m" * 40, "TSilkToSolderMaskClearanceViola/Header": b"m" * 4}
@@ -172,6 +178,157 @@ class SaveTests(unittest.TestCase):
             altium = PlayedAltium(self.board, on_save=write_board)
             self.assertTrue(live_safe.save_board(altium.call, self.board, self.copies, label=f"n{round_number}", keep=2, sleep=nothing)["saved"])
         self.assertEqual(len(list(self.copies.glob("*.PcbDoc"))), 2)
+
+
+class PlayedTracks:
+    """A board in front that holds routed tracks: answers what ``pours_held`` and ``match_tracks`` ask of the bridge."""
+
+    ORIGIN = (1000.0, 2000.0)      # mil: Altium gives absolute places, the plan is counted from the board origin
+
+    def __init__(self, tracks, repour="always"):
+        self.rows = [self.row(*track) for track in tracks]
+        self.repour = repour
+        self.pours = ["Bottom Layer-GND", "Top Layer-GND"]
+        self.requests = []
+        self.miscount = 0
+
+    def row(self, net, layer, start, end, width=0.3):
+        return {"Net": net, "Layer": layer, "X1": start[0] / 0.0254 + self.ORIGIN[0], "Y1": start[1] / 0.0254 + self.ORIGIN[1],
+                "X2": end[0] / 0.0254 + self.ORIGIN[0], "Y2": end[1] / 0.0254 + self.ORIGIN[1], "Width": width / 0.0254}
+
+    def call(self, tool, arguments=None, timeout=120.0):
+        arguments = arguments or {}
+        self.requests.append((tool, arguments))
+        if tool == "pcb_polygon_repour_mode":
+            if arguments["mode"]:
+                self.repour = arguments["mode"]
+            return {"mode": self.repour}
+        if tool == "pcb_get_polygons":
+            return {"polygons": [{"index": index, "name": name} for index, name in enumerate(self.pours)], "count": len(self.pours)}
+        if tool == "pcb_repour_polygons":
+            known = [name for name in arguments["names"] if name in self.pours]
+            missing = [name for name in arguments["names"] if name not in self.pours]
+            return {"repoured": bool(known) and not missing, "polygons": len(known), "rebuilt": len(known), "failed": 0, "not_found": missing}
+        if tool == "obj_query":
+            return {"objects": [dict(row) for row in self.rows]}
+        if tool == "obj_delete":
+            wanted = dict(part.split("=") for part in arguments["items"][0]["filter"].split("|"))
+            kept = [row for row in self.rows if not (row["Net"] == wanted["Net"] and row["Layer"] == wanted["Layer"])]
+            deleted = len(self.rows) - len(kept)
+            self.rows = kept
+            return {"results": [{"deleted": deleted - self.miscount}]}
+        if tool == "pcb_place_tracks":
+            for row in arguments["tracks"]:
+                self.rows.append({"Net": row["net_name"], "Layer": row["layer"], "X1": row["x1"], "Y1": row["y1"], "X2": row["x2"], "Y2": row["y2"], "Width": row["width"]})
+            return {"placed": len(arguments["tracks"])}
+        raise AssertionError(f"not expected: {tool}")
+
+    def tools(self):
+        return [tool for tool, _arguments in self.requests]
+
+    def copper(self):
+        return sorted(live_safe.track_key(row["net"], row["layer"], row["start"], row["end"], row["width"]) for row in live_safe.free_tracks(self.call, self.ORIGIN))
+
+
+def planned(net, layer, start, end, width=0.3):
+    return {"net": net, "layer": layer, "start": start, "end": end, "width": width}
+
+
+class PlanOnTheBoardTests(unittest.TestCase):
+    def test_pours_are_held_while_a_plan_is_drawn_and_set_back(self):
+        altium = PlayedTracks([])
+        with live_safe.pours_held(altium.call) as found:
+            self.assertEqual((found, altium.repour), ("always", "never"))
+        self.assertEqual(altium.repour, "always")
+        self.assertEqual([arguments["mode"] for _tool, arguments in altium.requests], ["", "never", "always"])
+        with self.assertRaises(ValueError):                                         # also when the work inside fails
+            with live_safe.pours_held(altium.call):
+                raise ValueError("a step of the plan failed")
+        self.assertEqual(altium.repour, "always")
+        quiet = PlayedTracks([], repour="never")                                    # already held: nothing is changed, nothing set back
+        with live_safe.pours_held(quiet.call) as found:
+            self.assertEqual(found, "never")
+        self.assertEqual([arguments["mode"] for _tool, arguments in quiet.requests], [""])
+
+    def test_pours_are_poured_again_one_at_a_time(self):
+        altium = PlayedTracks([])
+        rows = live_safe.repour(altium.call)
+        self.assertEqual([(row["name"], row["rebuilt"]) for row in rows], [("Bottom Layer-GND", 1), ("Top Layer-GND", 1)])
+        asked = [arguments["names"] for tool, arguments in altium.requests if tool == "pcb_repour_polygons"]
+        self.assertEqual(asked, [["Bottom Layer-GND"], ["Top Layer-GND"]])           # never two pours in one request
+        self.assertEqual(len(live_safe.repour(altium.call, ["Top Layer-GND"])), 1)
+        with self.assertRaises(RuntimeError) as raised:
+            live_safe.repour(altium.call, ["Top Layer-GND", "Top Layer-VCC"])
+        self.assertIn("Top Layer-VCC was not poured again", str(raised.exception))
+
+    def test_the_same_track_either_way_round(self):
+        self.assertEqual(live_safe.track_key("A", "TopLayer", (1.0, 2.0), (3.0, 2.0), 0.3), live_safe.track_key("A", "TopLayer", (3.0, 2.0004), (1.0, 2.0), 0.3))
+        self.assertNotEqual(live_safe.track_key("A", "TopLayer", (1.0, 2.0), (3.0, 2.0), 0.3), live_safe.track_key("A", "BottomLayer", (1.0, 2.0), (3.0, 2.0), 0.3))
+
+    def test_the_tracks_in_front_are_read_from_the_board_origin(self):
+        altium = PlayedTracks([("A", "TopLayer", (10.0, 5.0), (20.0, 5.0)), ("", "TopOverlay", (1.0, 1.0), (2.0, 1.0), 0.15)])
+        self.assertEqual(live_safe.free_tracks(altium.call, altium.ORIGIN), [planned("A", "TopLayer", (10.0, 5.0), (20.0, 5.0))])     # copper layers only
+        query = altium.requests[0][1]
+        self.assertEqual((query["object_type"], query["filter"], query["limit"]), ("eTrackObject", "InComponent=false|InPolygon=false", 0))
+
+    def test_the_tracks_of_a_planned_board_in_the_form_the_bridge_is_compared_with(self):
+        from hwdesign.altium import pcbgeom
+
+        from .test_review_brief_flow import make_board
+
+        def piece(net, layer, start, end, component=-1, in_polygon=False):
+            return pcbgeom.Track(net=net, layer=layer, start=start, end=end, width=0.3, component=component, in_polygon=in_polygon, keepout=False)
+
+        board = make_board()
+        board.tracks += [
+            piece("A", 1, (10.0, 5.0), (20.0, 5.0)), piece("A", 32, (1.0, 1.0), (5.0, 1.0)),
+            piece("", 33, (1.0, 2.0), (5.0, 2.0)),                                   # silkscreen
+            piece("GND", 1, (2.0, 2.0), (3.0, 2.0), in_polygon=True),                # a piece of a pour
+            piece("A", 1, (7.0, 7.0), (8.0, 7.0), component=0),                      # copper of a footprint
+        ]
+        self.assertEqual(live_safe.wanted_tracks(board), [planned("A", "TopLayer", (10.0, 5.0), (20.0, 5.0)), planned("A", "BottomLayer", (1.0, 1.0), (5.0, 1.0))])
+
+    def test_a_net_that_holds_a_track_too_many_is_taken_up_whole_and_drawn_again(self):
+        altium = PlayedTracks([
+            ("A", "TopLayer", (10.0, 5.0), (20.0, 5.0)),                             # stays
+            ("A", "TopLayer", (20.0, 5.0), (20.5, 5.5)),                             # a small step the plan no longer holds
+            ("A", "BottomLayer", (1.0, 1.0), (5.0, 1.0)),                            # the same net on the other layer: as planned
+            ("B", "TopLayer", (10.0, 8.0), (15.0, 8.0)),                             # only a piece is missing
+            ("", "TopLayer", (30.0, 1.0), (31.0, 1.0)),                              # without a net: not touched
+        ])
+        wanted = [
+            planned("A", "TopLayer", (20.0, 5.0), (10.0, 5.0)),                      # the other way round: the same track
+            planned("A", "TopLayer", (20.0, 5.0), (25.0, 5.0)),
+            planned("A", "BottomLayer", (1.0, 1.0), (5.0, 1.0)),
+            planned("B", "TopLayer", (10.0, 8.0), (15.0, 8.0)),
+            planned("B", "TopLayer", (15.0, 8.0), (17.0, 10.0)),
+        ]
+        outcome = live_safe.match_tracks(altium.call, altium.ORIGIN, wanted)
+        self.assertEqual(outcome, {"done": True, "groups_taken_up": 1, "tracks_taken_up": 2, "tracks_placed": 3, "only_on_board": 0, "only_in_plan": 0})
+        deletes = [arguments["items"][0]["filter"] for tool, arguments in altium.requests if tool == "obj_delete"]
+        self.assertEqual(deletes, ["Net=A|Layer=TopLayer|InComponent=false|InPolygon=false"])      # one request for the net on that layer
+        expected = sorted(live_safe.track_key(row["net"], row["layer"], row["start"], row["end"], row["width"]) for row in wanted)
+        self.assertEqual([key for key in altium.copper() if key[0]], expected)
+        self.assertEqual(len([row for row in altium.rows if not row["Net"]]), 1)
+        again = live_safe.match_tracks(altium.call, altium.ORIGIN, wanted)           # the board holds the plan: nothing is done
+        self.assertEqual((again["done"], again["groups_taken_up"], again["tracks_placed"]), (True, 0, 0))
+
+    def test_the_work_stops_at_its_time_and_goes_on_from_the_board_as_it_is(self):
+        altium = PlayedTracks([("A", "TopLayer", (10.0, 5.0), (20.0, 5.0)), ("B", "TopLayer", (10.0, 8.0), (15.0, 8.0))])
+        wanted = [planned("A", "TopLayer", (10.0, 6.0), (20.0, 6.0)), planned("B", "TopLayer", (10.0, 9.0), (15.0, 9.0)), planned("C", "TopLayer", (1.0, 1.0), (2.0, 1.0))]
+        ticks = iter(range(0, 10000, 100))                                           # every look at the clock is 100 s later
+        first = live_safe.match_tracks(altium.call, altium.ORIGIN, wanted, budget=150.0, clock=lambda: next(ticks))
+        self.assertEqual((first["done"], first["groups_taken_up"], first["only_on_board"], first["only_in_plan"]), (False, 1, 1, 2))
+        second = live_safe.match_tracks(altium.call, altium.ORIGIN, wanted)
+        self.assertEqual((second["done"], second["groups_taken_up"], second["tracks_placed"], second["only_on_board"], second["only_in_plan"]), (True, 1, 2, 0, 0))
+
+    def test_a_count_that_does_not_fit_stops_the_work(self):
+        altium = PlayedTracks([("A", "TopLayer", (10.0, 5.0), (20.0, 5.0)), ("A", "TopLayer", (20.0, 5.0), (20.5, 5.5))])
+        altium.miscount = 1                                                          # the bridge says it took up one track fewer than were counted
+        with self.assertRaises(RuntimeError) as raised:
+            live_safe.match_tracks(altium.call, altium.ORIGIN, [planned("A", "TopLayer", (10.0, 5.0), (20.0, 5.0))])
+        self.assertIn("1 tracks were taken up where 2 had been counted", str(raised.exception))
+        self.assertNotIn("pcb_place_tracks", altium.tools())
 
 
 class ChecksTests(unittest.TestCase):

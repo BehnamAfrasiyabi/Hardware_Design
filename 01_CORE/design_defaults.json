@@ -1,6 +1,6 @@
 {
  "about": "The engineer's defaults for a class of board. A new design brief proposes them (hwd brief new --preset); they count only after he has confirmed them for that project. 'stated' = he said so in words; 'measured' = read from boards he designed or corrected, never said.",
- "updated": "2026-12-11",
+ "updated": "2026-12-12",
  "presets": {
   "two_layer_low_cost": {
    "description": "Two-layer board with through-hole connectors and SMD parts, built in hundreds, cost first.",
@@ -20,7 +20,9 @@
     "silk_height_min": 0.7,
     "silk_stroke_min": 0.12,
     "copper_oz": 1.0,
-    "rail_margin": 5.0
+    "rail_margin": 5.0,
+    "pad_entry_tolerance": 0.1,
+    "jog_offset_max": 1.0
    },
    "decisions": {
     "parts.smallest_passive": {
@@ -72,8 +74,8 @@
      "note": "fiducials stated 2026-12-10"
     },
     "routing.style": {
-     "value": "45-degree corners, no right angles; width by current; no track between the pads of a small part; few vias; tidy, parallel runs",
-     "note": "stated 2026-12-10"
+     "value": "45-degree corners, no right angles; width by current; no track between the pads of a small part; few vias; tidy, parallel runs; a track meets a pad from the front, the side or at 45 degrees and ends in the middle of the pad; no very small bends: the track is drawn straight, or a part is moved a little",
+     "note": "stated 2026-12-10; how a track meets a pad and the small bends stated 2026-12-12 (0.1 mm and 1.0 mm are the numbers the review uses)"
     },
     "silk.designators": {
      "value": "Every part except fiducials and test points; 0.8 mm high, 0.15 mm stroke; not on pads; clearly the name of its own part",
